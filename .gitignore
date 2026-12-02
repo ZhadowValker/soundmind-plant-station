@@ -1,0 +1,22 @@
+# PlatformIO / editors
+.pio/
+.vscode/
+!.vscode/extensions.json
+*.code-workspace
+
+# private settings - never commit
+secrets.ini
+
+# build output (attached to GitHub releases instead)
+dist/
+
+# generated Arduino IDE copy (python tools/make_arduino_sketch.py)
+arduino/
+
+# misc
+__pycache__/
+*.pyc
+*.bak
+*_backup.cpp.txt
+.DS_Store
+Thumbs.db
