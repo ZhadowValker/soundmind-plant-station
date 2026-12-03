@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.2.0 - plant recipes
+- New **Plant** tab: pick a recipe (General, Coriander, Rainforest, Desert, Seed starting,
+  Microgreens or Custom). Each recipe has target ranges for soil, humidity, temperature and
+  grow-light hours, per growth stage.
+- Growth stages move on by themselves after their number of days. **I see sprouts** /
+  **Next stage** moves on early; **Planted today** restarts day 1. Targets ease into a new stage
+  over 2 days; light hours change at once.
+- Stage changes show as a message in the app, on the OLED and in Home Assistant.
+- **Cooling pulses:** when it's hotter than the recipe allows, mist 5 s, wait 60 s, check again,
+  until it's 0.5 °C under the maximum.
+- Mist safety: stops at the recipe's humidity maximum, pauses at night (8 PM–6 AM), and has a
+  daily limit (15 min). The Desert recipe never mists.
+- In-range score for the last 24 h and a "needs water in about N h" forecast.
+- History charts show the recipe's target range as a green band.
+- New OLED Plant slide; new Home Assistant sensors (recipe, stage, day, in-range score, water in)
+  and a recipe selector.
+- **Changed settings:** the old "mist at X °C", "mist below X % humidity", "dry soil below X %" and
+  light "from/to" hours are replaced by the recipe. After updating, the station starts on the
+  General recipe (similar to the old defaults) and the grow light's day starts at 6 AM.
+
 ## v2.1.1
 - OLED no longer shows a warning sign for humid air (above 60 %). It now warns
   only for dry air (below 30 %), matching the app and the plant-health message.

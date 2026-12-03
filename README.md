@@ -4,14 +4,14 @@
 
 # SoundMind Plant Station
 
-**An ESP32 plant monitor with its own phone app. It mists your plant when it gets hot and turns on a grow light when it gets dark.**
+**An ESP32 plant monitor with its own phone app. Pick a plant recipe and it follows it from seed to harvest: misting when it's hot or dry, and running a grow light for the right number of hours.**
 
 [![Build firmware](https://github.com/ZhadowValker/soundmind-plant-station/actions/workflows/build.yml/badge.svg)](https://github.com/ZhadowValker/soundmind-plant-station/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/ZhadowValker/soundmind-plant-station?label=firmware)](https://github.com/ZhadowValker/soundmind-plant-station/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/ESP32-PlatformIO%20%7C%20Arduino-blue)
 
-<img src="docs/images/app-overview.png" alt="The phone app: Home, Rules, History and Settings" width="100%">
+<img src="docs/images/app-overview.png" alt="The phone app: Home, Plant, Rules and History" width="100%">
 
 </div>
 
@@ -40,8 +40,10 @@
 | | |
 |---|---|
 | 🌱 **Watches the plant** | Soil moisture, air temperature and humidity, sunlight and rain, refreshed every second |
-| 💧 **Mists automatically** | When it is hot (and optionally when the air is dry), it sprays in short bursts with rests in between. Manual mist always stops after 10 min |
-| 💡 **Grow light** | 12 WS2812B LEDs switch on when it gets dark, only within the hours you pick. Grow mode (red + blue) or any colour |
+| 🌿 **Plant recipes** | Coriander, rainforest, desert, seed starting, microgreens, general or your own. Each has target ranges per growth stage, and the station moves through the stages by itself |
+| 💧 **Mists automatically** | Short cooling pulses when it's too hot, longer bursts when the air is too dry. Stops at the recipe's humidity limit, pauses at night and has a daily limit. Manual mist always stops after 10 min |
+| 💡 **Grow light** | 12 WS2812B LEDs give the recipe's light hours each day when sunlight is low. Grow mode (red + blue) or any colour |
+| 📊 **Insights** | How much of the last 24 h the plant spent in range, and a forecast of when it will need water |
 | 📱 **Phone app** | Served by the ESP32 itself, no cloud and no account needed. Add it to your home screen like an app |
 | 📈 **24 h history** | Charts for every sensor, plus when the mist and the light ran |
 | 🖥️ **OLED screen** | Boot logo, a QR code for Wi-Fi setup, then slides for each reading and plant-care tips |
@@ -50,10 +52,11 @@
 
 <table>
 <tr>
-<td align="center"><img src="docs/images/app-home.png" width="200"><br><b>Home</b><br>health, quick actions, live tiles</td>
-<td align="center"><img src="docs/images/app-rules.png" width="200"><br><b>Rules</b><br>mist + grow light automation</td>
-<td align="center"><img src="docs/images/app-history.png" width="200"><br><b>History</b><br>touch the charts to look back</td>
-<td align="center"><img src="docs/images/app-settings.png" width="200"><br><b>Settings</b><br>calibration, Wi-Fi, updates</td>
+<td align="center"><img src="docs/images/app-home.png" width="160"><br><b>Home</b><br>health, quick actions, live tiles</td>
+<td align="center"><img src="docs/images/app-plant.png" width="160"><br><b>Plant</b><br>recipes and growth stages</td>
+<td align="center"><img src="docs/images/app-rules.png" width="160"><br><b>Rules</b><br>how mist and light reach the targets</td>
+<td align="center"><img src="docs/images/app-history.png" width="160"><br><b>History</b><br>charts with target bands</td>
+<td align="center"><img src="docs/images/app-settings.png" width="160"><br><b>Settings</b><br>calibration, Wi-Fi, updates</td>
 </tr>
 </table>
 
@@ -161,12 +164,14 @@ To move it to another network, **hold the BOOT button for 5 s** or use Settings 
 
 ## Using the app
 
-* **Home:** the plant's health in one sentence, a soil-moisture ring, **Mist now** and **Grow light** buttons, and live tiles for every sensor.
-* **Rules:** written as sentences. Tap any green number to change it; changes save straight away.
-  * *Mist when it's hot:* "When it's **28** °C or warmer, spray for **20** seconds, then rest **5** minutes." You can also set "spray when air humidity drops below **X** %".
-  * *Grow light:* "Turn on when sunlight is below **30** %, between **6 AM** and **10 PM**." Pick a colour (Grow = red + blue) and a brightness.
-  * *Dry soil warning:* the moisture level that counts as "needs water".
-* **History:** 6, 12 or 24 hours of charts. Drag a finger across a chart to read past values. Readings are kept in RAM, so they reset when the board restarts.
+* **Home:** the plant's health in one sentence, a soil-moisture ring, **Mist now** and **Grow light** buttons, live tiles for every sensor, and a card when the plant moves to a new growth stage.
+* **Plant:** pick a recipe, see the growth stage and day count, the targets compared with live readings, the in-range score and the water forecast. Buttons: **Planted today** (start from day 1), **I see sprouts** / **Next stage**, and an editor for the custom recipe.
+* **Rules:** written as sentences. Tap any green number to change it; changes save straight away. The limits in the light-green boxes come from your recipe.
+  * *Cool down:* "Above **25 °C**, mist **5** s, wait **60** s and check again." It keeps pulsing until it's 0.5 °C under the recipe's maximum.
+  * *Raise humidity:* "Below **50 %**, spray **20** s, then rest **5** min."
+  * *Safety:* always stops at the recipe's humidity maximum, at most **15** min a day, and **pause at night** (8 PM–6 AM by default) because leaves that stay wet overnight get fungus.
+  * *Grow light:* "Turn on when sunlight is below **30 %**, from **6 AM** for **14 h**." The hours come from the recipe. Pick a colour (Grow = red + blue) and a brightness.
+* **History:** 6, 12 or 24 hours of charts, with the recipe's target range as a green band. Drag a finger across a chart to read past values. Readings are kept in RAM, so they reset when the board restarts.
 * **Settings:**
   * Soil and rain calibration: *Set dry* in air, then *Set wet* in water.
   * Invert relay (for an NPN/transistor driver).
@@ -174,6 +179,30 @@ To move it to another network, **hold the BOOT button for 5 s** or use Settings 
   * Firmware update, restart, forget Wi-Fi.
 
 > Calibration is optional. If your probe already reads about 0 % in air and makes sense in moist soil, the defaults are fine.
+
+### Plant recipes and growth stages
+
+A recipe is a list of growth stages. Each stage has a target range for soil moisture, air humidity and temperature, plus grow-light hours per day:
+
+| Recipe | Stages (days) | Soil | Humidity | Temp | Light |
+|---|---|---|---|---|---|
+| General | Growing | 30–70 % | 30–85 % | 18–30 °C | 12 h |
+| Coriander | Germination (10) → Seedling (11) → Growing (19) → Harvest | 65–80 → 45–65 % | 70–90 → 40–65 % | 17–24 → 17–26 °C | 0 → 14 → 13 → 11 h |
+| Rainforest | Growing | 60–80 % | 70–90 % | 21–30 °C | 11 h |
+| Desert (no mist) | Growing | 10–30 % | 15–40 % | 20–35 °C | 14 h |
+| Seed starting | Germination (7) → Seedling | 65–80 → 55–70 % | 70–90 → 50–70 % | 22–28 → 20–26 °C | 0 → 14 h |
+| Microgreens | Blackout (3) → Growing (7) → Harvest | 65–80 → 55–75 % | 70–90 → 50–70 % | 20–24 → 18–24 °C | 0 → 16 h |
+| Custom | One stage, your own numbers | | | | |
+
+How the stages work:
+1. Choosing a recipe or tapping **Planted today** starts day 1. The day count needs the internet clock, so it starts once the board is online.
+2. When a stage's days are up, the station moves to the next stage on its own and shows a message in the app, on the OLED and in Home Assistant.
+3. Seeds don't all sprout on schedule, so **I see sprouts** moves on early. **Previous stage** undoes a mistake.
+4. Soil, humidity and temperature targets ease into the new stage over 2 days. The light hours change at once, because new sprouts need light straight away.
+
+The numbers are starting points. Plants and rooms differ, so adjust them with the custom recipe, or [suggest a better recipe](#contributing-and-license).
+
+**What the station can and can't do:** it can raise humidity (mist) and add light (LEDs). It can't water the soil or heat the room, so for those it tells you: "Needs water", "Too cold". Mist cools only a little, and less in humid air; a fan or a water pump on a second relay are good next steps.
 
 ---
 
@@ -256,8 +285,10 @@ tools/make_arduino_sketch.py   makes an Arduino IDE copy in arduino/
 | Time zone | `TZ_INFO` (POSIX format, e.g. `"CET-1CEST,M3.5.0,M10.5.0/3"`) |
 | Wi-Fi setup network name / hostname | `AP_NAME`, `HOSTNAME` |
 | Manual-mist safety limit | `MIST_MANUAL_MAX_MS` |
-| What counts as hot, dry, dark… | `tempStatus()`, `humStatus()`, `lightStatus()`, `soilStatus()`, `healthMsg()` |
-| Default rule values | `struct Cfg` |
+| Plant recipes and stages | `RECIPES[]` (copy any change to `RECIPES` in `tools/mock_server.py`) |
+| What counts as hot, dry, dark… | the recipe ranges, plus `lightStatus()` and `healthMsg()` |
+| How targets ease into a new stage | `updateTargets()`, `RAMP_SECS` |
+| Default rule values (pulse length, night pause, daily limit) | `struct Cfg` |
 | OLED type / slides | `OLED_IS_SH1106`, `drawDash()`, `drawSlide()` and the `Slide` enum |
 
 ### The usual development loop
@@ -293,9 +324,9 @@ python tools/make_icon.py          # tools/icon.png + src/icon_png.h
 
 1. Run an MQTT broker (e.g. the Mosquitto add-on) and set its IP in the app: **Settings → MQTT broker**.
 2. With the MQTT integration enabled, Home Assistant discovers **SoundMind Plant Station** by itself:
-   * **Sensors:** Temperature, Air Humidity, Sunlight, Soil Moisture, Rain Level, Wi-Fi Signal, Plant Status
+   * **Sensors:** Temperature, Air Humidity, Sunlight, Soil Moisture, Rain Level, Wi-Fi Signal, Plant Status, Plant Recipe, Plant Stage, Plant Day, Plant In Range, Water In
    * **Binary sensors:** Rain, Mist Running, Grow Light
-   * **Selects:** Mist Mode, Grow Light Mode (`auto` / `on` / `off`)
+   * **Selects:** Mist Mode, Grow Light Mode (`auto` / `on` / `off`), Plant Recipe Select
 
 | Topic | Content |
 |---|---|
@@ -311,7 +342,8 @@ python tools/make_icon.py          # tools/icon.png + src/icon_png.h
 |---|---|
 | `GET /api/data` | Live readings + status (JSON) |
 | `GET /api/history` | `{interval_s, age_s, rows:[[temp×10, hum, light, soil, rain, flags], …]}`. Flags: 1 = mist, 2 = light, 4/8 = temp/hum valid |
-| `GET /api/control?key=value` | Change a setting, returns all settings. Keys: `mist`, `mist_burst`, `mist_stop`, `mist_temp`, `mist_hum`, `mist_on_s`, `mist_gap_m`, `relay_inv`, `led`, `led_light`, `led_effect`, `led_color`, `led_bright`, `led_from`, `led_to`, `soil_low`, `mqtt_host`, `cal` (`soil_dry`, `soil_wet`, `soil_reset`, `rain_dry`, `rain_wet`, `rain_reset`) |
+| `GET /api/recipes` | All recipes and their stages (JSON) |
+| `GET /api/control?key=value` | Change a setting, returns all settings. Keys: `mist`, `mist_burst`, `mist_stop`, `mist_on_s`, `mist_gap_m`, `cool_on_s`, `cool_gap_s`, `mist_day_m`, `night`, `night_from`, `night_to`, `relay_inv`, `led`, `led_light`, `led_effect`, `led_color`, `led_bright`, `led_start`, `mqtt_host`, `cal` (`soil_dry`, `soil_wet`, `soil_reset`, `rain_dry`, `rain_wet`, `rain_reset`). Recipes: `recipe=<id>`, `planted=1`, `stage_next=1`, `stage_prev=1`, `c_soil_lo`, `c_soil_hi`, `c_hum_lo`, `c_hum_hi`, `c_temp_lo`, `c_temp_hi`, `c_light` |
 | `GET /api/restart`, `GET /api/wifi_reset` | Need the admin login |
 | `GET/POST /update` | Firmware upload page, needs the admin login |
 
@@ -349,5 +381,7 @@ Issues and pull requests are welcome! Please:
 1. Keep the app usable on a phone: test it with `tools/mock_server.py` at phone width.
 2. Make sure `pio run -e esp32dev` builds. GitHub Actions checks every pull request.
 3. Describe what you tested on real hardware.
+
+**New plant recipes are very welcome.** Add an entry to `RECIPES[]` in `src/main.cpp` (and the same numbers to `tools/mock_server.py`), and say in the pull request where the numbers come from.
 
 Released under the **[MIT License](LICENSE)**. Free to use, change and share.

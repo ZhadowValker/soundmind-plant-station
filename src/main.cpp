@@ -4,7 +4,7 @@
 //  - DHT11, LDR, soil moisture (AO), rain (AO)
 //  - SH1106 OLED: boot logo + auto-scrolling slides
 //  - Mist maker (relay, GPIO 26) + 12 x WS2812B grow light (GPIO 25)
-//    with automation rules set from the phone web app
+//    driven by plant recipes with growth stages, set from the phone web app
 //  - Wi-Fi pairing portal (WiFiManager), mDNS plantstation.local
 //  - Phone app at /, JSON API at /api/data, history at /api/history
 //  - OTA: web upload at /update (+ PlatformIO espota)
@@ -44,11 +44,11 @@
 #define OLED_IS_SH1106 1
 
 // ---- thresholds ----
-#define SOIL_WET_PCT 30   // below = Thirsty
+#define RAMP_SECS    (2UL * 86400)   // targets blend into a new stage over 2 days
 #define RAIN_WET_PCT 30   // at/above = rain YES
 
 // ---- identity / network ----
-#define FW_VERSION        "2.1.1"
+#define FW_VERSION        "2.2.0"
 #define HOSTNAME          "plantstation"
 #define AP_NAME           "SoundMind-Setup"
 #define MQTT_BASE         "soundmind/plantstation"
@@ -135,21 +135,59 @@ const char *MODE_LABELS[] = { "Auto", "On", "Off" };
 
 struct Cfg {
   uint8_t  mistMode = M_AUTO;
-  float    mistTemp = 30;        // spray when temp >= this
-  uint8_t  mistHum = 0;          // ...or humidity below this (0 = ignore)
-  uint16_t mistOnSec = 20;       // burst length
-  uint16_t mistGapMin = 5;       // rest between bursts
+  uint16_t mistOnSec = 20;       // humidity burst length
+  uint16_t mistGapMin = 5;       // rest between humidity bursts
+  uint8_t  coolOnSec = 5;        // cooling pulse length
+  uint16_t coolGapSec = 60;      // wait between cooling pulses
+  uint8_t  mistDayMin = 15;      // automatic mist limit per day (0 = no limit)
+  bool     nightPause = true;    // no automatic mist at night (wet leaves overnight = fungus)
+  uint8_t  nightFrom = 20, nightTo = 6;
   bool     relayInv = false;     // true = active-HIGH relay / NPN driver
   uint8_t  ledMode = M_AUTO;
   uint8_t  ledLight = 30;        // light on when daylight below this %
   uint8_t  ledEffect = 0;        // 0 = grow (red + blue), 1 = single colour
   uint32_t ledColor = 0xFF00FF;
   uint8_t  ledBright = 120;
-  uint8_t  ledFrom = 0, ledTo = 24;   // allowed hours (0-24 = any time)
-  uint8_t  soilLow = SOIL_WET_PCT;    // "Thirsty" below this %
+  uint8_t  ledStart = 6;         // grow-light day starts at this hour; length comes from the recipe
   uint16_t soilDry = 4095, soilWet = 0;   // calibration: raw ADC in air / in water
   uint16_t rainDry = 4095, rainWet = 0;
 } cfg;
+
+// ---------- plant recipes: target ranges per growth stage ----------
+// days = how long the stage lasts (0 = until you change it). Light = grow-light hours per day.
+struct Stage { const char *name; uint8_t days, soilLo, soilHi, humLo, humHi; int8_t tLo, tHi; uint8_t lightH; };
+struct Recipe { const char *id, *name, *icon, *desc; bool mist; uint8_t n; Stage st[4]; };
+// Keep in sync with tools/mock_server.py (RECIPES)
+const Recipe RECIPES[] = {
+  {"general", "General", "leaf", "Most houseplants. A safe default.", true, 1,
+    {{"Growing", 0, 30, 70, 30, 85, 18, 30, 12}}},
+  {"coriander", "Coriander", "sprout", "Seed to harvest in about 6 weeks.", true, 4,
+    {{"Germination", 10, 65, 80, 70, 90, 17, 24, 0},
+     {"Seedling",    11, 55, 70, 50, 70, 17, 25, 14},
+     {"Growing",     19, 45, 65, 40, 65, 17, 26, 13},
+     {"Harvest",      0, 45, 65, 40, 65, 17, 24, 11}}},
+  {"rainforest", "Rainforest", "trees", "Ferns, calathea, moss. Warm and humid.", true, 1,
+    {{"Growing", 0, 60, 80, 70, 90, 21, 30, 11}}},
+  {"desert", "Desert", "sun", "Cactus and succulents. Dry soil, no mist.", false, 1,
+    {{"Growing", 0, 10, 30, 15, 40, 20, 35, 14}}},
+  {"seeds", "Seed starting", "seed", "Any seeds: warm and dark, then bright.", true, 2,
+    {{"Germination", 7, 65, 80, 70, 90, 22, 28, 0},
+     {"Seedling",    0, 55, 70, 50, 70, 20, 26, 14}}},
+  {"microgreens", "Microgreens", "sprout", "Harvest in 10 to 14 days.", true, 3,
+    {{"Blackout", 3, 65, 80, 70, 90, 20, 24, 0},
+     {"Growing",  7, 55, 75, 50, 70, 18, 24, 16},
+     {"Harvest",  0, 55, 75, 50, 70, 18, 24, 16}}},
+};
+const int N_BUILTIN = sizeof(RECIPES) / sizeof(RECIPES[0]);
+Stage custom = {"Custom", 0, 40, 60, 40, 70, 18, 28, 12};   // editable from the app
+uint8_t  rcpIdx = 0;                  // 0..N_BUILTIN-1, N_BUILTIN = custom
+uint8_t  stageIdx = 0;
+uint32_t stageStart = 0, plantedAt = 0;   // unix time, 0 = not known yet (no clock)
+char     eventMsg[80] = "";
+uint32_t eventAt = 0;
+
+// Targets in force right now (blended over 2 days after a stage change)
+struct Target { float soilLo, soilHi, humLo, humHi, tLo, tHi; int lightH; int rampPct; } tgt;
 
 Preferences prefs;
 
@@ -185,13 +223,43 @@ void readAll() {
   raining  = rainPct >= RAIN_WET_PCT;
 }
 
-// ---------- plain-language status ----------
-bool thirsty()            { return soilPct < cfg.soilLow; }
-bool tempAlert()          { return !isnan(tempC) && (tempC < 18 || tempC > 30); }   // Cold or Hot
-bool humAlert()           { return !isnan(hum) && hum < 30; }   // Dry air only: humid air is good for plants
-const char* soilStatus()  { return soilPct < cfg.soilLow ? "Thirsty" : soilPct <= 70 ? "Happy" : "Soaked"; }
-const char* tempStatus()  { return isnan(tempC) ? "--" : tempC < 18 ? "Cold" : tempC <= 30 ? "Comfy" : "Hot"; }
-const char* humStatus()   { return isnan(hum) ? "--" : hum < 30 ? "Dry air" : hum <= 60 ? "Comfy" : "Humid"; }
+// ---------- recipe helpers ----------
+bool isCustom()             { return rcpIdx >= N_BUILTIN; }
+const char* rcpId()         { return isCustom() ? "custom" : RECIPES[rcpIdx].id; }
+const char* rcpName()       { return isCustom() ? "Custom" : RECIPES[rcpIdx].name; }
+bool rcpMist()              { return isCustom() || RECIPES[rcpIdx].mist; }
+int  stageCount()           { return isCustom() ? 1 : RECIPES[rcpIdx].n; }
+const Stage &stageAt(int i) { return isCustom() ? custom : RECIPES[rcpIdx].st[constrain(i, 0, stageCount() - 1)]; }
+const Stage &curStage()     { return stageAt(stageIdx); }
+
+// Unix time once NTP has synced, else 0
+uint32_t nowEpoch() { time_t t = time(nullptr); return t > 1700000000 ? (uint32_t)t : 0; }
+
+int dayNum()      { uint32_t n = nowEpoch(); return (n && plantedAt && n >= plantedAt) ? (n - plantedAt) / 86400 + 1 : 0; }
+int stageDayNum() { uint32_t n = nowEpoch(); return (n && stageStart && n >= stageStart) ? (n - stageStart) / 86400 + 1 : 0; }
+
+// Blend soil, air and temperature from the previous stage into the current one over RAMP_SECS
+void updateTargets() {
+  const Stage &c = curStage();
+  const Stage &p = stageAt(stageIdx > 0 ? stageIdx - 1 : 0);
+  float k = 1;
+  uint32_t n = nowEpoch();
+  if (stageIdx > 0 && stageStart && n) k = constrain((int32_t)(n - stageStart) / (float)RAMP_SECS, 0.0f, 1.0f);
+  auto L = [&](float a, float b) { return a + (b - a) * k; };
+  tgt.soilLo = L(p.soilLo, c.soilLo); tgt.soilHi = L(p.soilHi, c.soilHi);
+  tgt.humLo  = L(p.humLo,  c.humLo);  tgt.humHi  = L(p.humHi,  c.humHi);
+  tgt.tLo    = L(p.tLo,    c.tLo);    tgt.tHi    = L(p.tHi,    c.tHi);
+  tgt.lightH = c.lightH;   // light switches at once: fresh sprouts need light straight away
+  tgt.rampPct = lroundf(k * 100);
+}
+
+// ---------- plain-language status (ranges come from the recipe) ----------
+bool thirsty()            { return soilPct < tgt.soilLo; }
+bool tempAlert()          { return !isnan(tempC) && (tempC < tgt.tLo || tempC > tgt.tHi); }   // Cold or Hot
+bool humAlert()           { return !isnan(hum) && hum < tgt.humLo; }   // Dry air only: humid air is rarely a problem
+const char* soilStatus()  { return soilPct < tgt.soilLo ? "Thirsty" : soilPct <= tgt.soilHi ? "Happy" : "Soaked"; }
+const char* tempStatus()  { return isnan(tempC) ? "--" : tempC < tgt.tLo ? "Cold" : tempC <= tgt.tHi ? "Comfy" : "Hot"; }
+const char* humStatus()   { return isnan(hum) ? "--" : hum < tgt.humLo ? "Dry air" : hum <= tgt.humHi ? "Comfy" : "Humid"; }
 const char* lightStatus() { return lightPct < 15 ? "Dark" : lightPct <= 50 ? "Dim" : "Bright"; }
 const char* rainStatus()  { return rainPct < RAIN_WET_PCT ? "Dry" : rainPct < 60 ? "Drizzle" : "Raining"; }
 
@@ -204,9 +272,9 @@ int healthLevel() {
 }
 const char* healthMsg() {
   if (thirsty()) return "Needs water";
-  if (!isnan(tempC) && tempC > 30) return "Too hot";
-  if (!isnan(tempC) && tempC < 18) return "Too cold";
-  if (!isnan(hum) && hum < 30) return "Air too dry";
+  if (!isnan(tempC) && tempC > tgt.tHi) return "Too hot";
+  if (!isnan(tempC) && tempC < tgt.tLo) return "Too cold";
+  if (humAlert()) return "Air too dry";
   return "Happy plant";
 }
 
@@ -216,22 +284,32 @@ bool mistOn = false, mistEverRan = false, ledDirty = true;
 bool mistBurst = false, mistStopReq = false;
 volatile bool stateDirty = false;
 uint32_t mistStart = 0, mistEnd = 0, lastLightSample = 0;
+// Why the mist is running: 0 none, 1 cooling pulse, 2 humidity burst, 3 manual on, 4 "mist now"
+enum { MW_NONE, MW_COOL, MW_HUM, MW_MANUAL, MW_BURST };
+const char *MIST_WHY[] = { "", "cool", "humidity", "manual", "burst" };
+uint8_t  mistWhy = MW_NONE;
+uint32_t mistLenMs = 0;       // length of the current run
+uint32_t mistTodayMs = 0;     // mist time used today (all reasons)
+int      mistYday = -1;       // day-of-year mistTodayMs belongs to
+bool     coolActive = false;  // too hot: keep pulsing until it cools down
 
 void loadCfg() {
   cfg.mistMode   = prefs.getUChar("mMode", cfg.mistMode);
-  cfg.mistTemp   = prefs.getFloat("mTemp", cfg.mistTemp);
-  cfg.mistHum    = prefs.getUChar("mHum", cfg.mistHum);
   cfg.mistOnSec  = prefs.getUShort("mOn", cfg.mistOnSec);
   cfg.mistGapMin = prefs.getUShort("mGap", cfg.mistGapMin);
+  cfg.coolOnSec  = prefs.getUChar("cOn", cfg.coolOnSec);
+  cfg.coolGapSec = prefs.getUShort("cGap", cfg.coolGapSec);
+  cfg.mistDayMin = prefs.getUChar("mDay", cfg.mistDayMin);
+  cfg.nightPause = prefs.getBool("nPause", cfg.nightPause);
+  cfg.nightFrom  = prefs.getUChar("nFrom", cfg.nightFrom);
+  cfg.nightTo    = prefs.getUChar("nTo", cfg.nightTo);
   cfg.relayInv   = prefs.getBool("rInv", cfg.relayInv);
   cfg.ledMode    = prefs.getUChar("lMode", cfg.ledMode);
   cfg.ledLight   = prefs.getUChar("lLight", cfg.ledLight);
   cfg.ledEffect  = prefs.getUChar("lEff", cfg.ledEffect);
   cfg.ledColor   = prefs.getUInt("lCol", cfg.ledColor);
   cfg.ledBright  = prefs.getUChar("lBri", cfg.ledBright);
-  cfg.ledFrom    = prefs.getUChar("lFrom", cfg.ledFrom);
-  cfg.ledTo      = prefs.getUChar("lTo", cfg.ledTo);
-  cfg.soilLow    = prefs.getUChar("sLow", cfg.soilLow);
+  cfg.ledStart   = prefs.getUChar("lStart", cfg.ledStart);
   cfg.soilDry    = prefs.getUShort("sDry", cfg.soilDry);
   cfg.soilWet    = prefs.getUShort("sWet", cfg.soilWet);
   cfg.rainDry    = prefs.getUShort("rDry", cfg.rainDry);
@@ -241,16 +319,91 @@ void loadCfg() {
 }
 
 void saveCfg() {
-  prefs.putUChar("mMode", cfg.mistMode);   prefs.putFloat("mTemp", cfg.mistTemp);
-  prefs.putUChar("mHum", cfg.mistHum);     prefs.putUShort("mOn", cfg.mistOnSec);
-  prefs.putUShort("mGap", cfg.mistGapMin); prefs.putBool("rInv", cfg.relayInv);
+  prefs.putUChar("mMode", cfg.mistMode);   prefs.putUShort("mOn", cfg.mistOnSec);
+  prefs.putUShort("mGap", cfg.mistGapMin); prefs.putUChar("cOn", cfg.coolOnSec);
+  prefs.putUShort("cGap", cfg.coolGapSec); prefs.putUChar("mDay", cfg.mistDayMin);
+  prefs.putBool("nPause", cfg.nightPause); prefs.putUChar("nFrom", cfg.nightFrom);
+  prefs.putUChar("nTo", cfg.nightTo);      prefs.putBool("rInv", cfg.relayInv);
   prefs.putUChar("lMode", cfg.ledMode);    prefs.putUChar("lLight", cfg.ledLight);
   prefs.putUChar("lEff", cfg.ledEffect);   prefs.putUInt("lCol", cfg.ledColor);
-  prefs.putUChar("lBri", cfg.ledBright);   prefs.putUChar("lFrom", cfg.ledFrom);
-  prefs.putUChar("lTo", cfg.ledTo);
-  prefs.putUChar("sLow", cfg.soilLow);
+  prefs.putUChar("lBri", cfg.ledBright);   prefs.putUChar("lStart", cfg.ledStart);
   prefs.putUShort("sDry", cfg.soilDry);    prefs.putUShort("sWet", cfg.soilWet);
   prefs.putUShort("rDry", cfg.rainDry);    prefs.putUShort("rWet", cfg.rainWet);
+}
+
+// ---------- recipe state (saved in flash) ----------
+void saveRecipe() {
+  prefs.putUChar("rcp", rcpIdx);   prefs.putUChar("stg", stageIdx);
+  prefs.putUInt("stgT", stageStart); prefs.putUInt("plT", plantedAt);
+  prefs.putUChar("cSL", custom.soilLo); prefs.putUChar("cSH", custom.soilHi);
+  prefs.putUChar("cHL", custom.humLo);  prefs.putUChar("cHH", custom.humHi);
+  prefs.putChar("cTL", custom.tLo);     prefs.putChar("cTH", custom.tHi);
+  prefs.putUChar("cLH", custom.lightH);
+}
+
+void loadRecipe() {
+  rcpIdx     = prefs.getUChar("rcp", 0);
+  if (rcpIdx > N_BUILTIN) rcpIdx = 0;
+  custom.soilLo = prefs.getUChar("cSL", custom.soilLo); custom.soilHi = prefs.getUChar("cSH", custom.soilHi);
+  custom.humLo  = prefs.getUChar("cHL", custom.humLo);  custom.humHi  = prefs.getUChar("cHH", custom.humHi);
+  custom.tLo    = prefs.getChar("cTL", custom.tLo);     custom.tHi    = prefs.getChar("cTH", custom.tHi);
+  custom.lightH = prefs.getUChar("cLH", custom.lightH);
+  stageIdx   = min((int)prefs.getUChar("stg", 0), stageCount() - 1);
+  stageStart = prefs.getUInt("stgT", 0);
+  plantedAt  = prefs.getUInt("plT", 0);
+  strlcpy(eventMsg, prefs.getString("evM", "").c_str(), sizeof eventMsg);
+  eventAt = prefs.getUInt("evT", 0);
+  updateTargets();
+}
+
+void setEvent(const char *msg) {
+  strlcpy(eventMsg, msg, sizeof eventMsg);
+  eventAt = nowEpoch();
+  prefs.putString("evM", eventMsg); prefs.putUInt("evT", eventAt);
+  Serial.printf("Event: %s\n", eventMsg);
+}
+
+void stageChanged() {
+  saveRecipe();
+  updateTargets();
+  ledDirty = true; stateDirty = true;
+}
+
+// Move to stage i (start = when it began). why: "auto" or "manual".
+void setStage(int i, uint32_t start) {
+  stageIdx = constrain(i, 0, stageCount() - 1);
+  stageStart = start;
+  const Stage &s = curStage();
+  char b[80];
+  if (s.lightH) snprintf(b, sizeof b, "%s moved to %s: grow light now %u h", rcpName(), s.name, s.lightH);
+  else          snprintf(b, sizeof b, "%s moved to %s: grow light off", rcpName(), s.name);
+  setEvent(b);
+  stageChanged();
+}
+
+// Start a recipe from day 1 (also used by "Planted today")
+void plantNow(int idx) {
+  rcpIdx = constrain(idx, 0, N_BUILTIN);
+  stageIdx = 0;
+  plantedAt = stageStart = nowEpoch();   // 0 until the clock syncs; filled in by recipeTick()
+  const Stage &s = curStage();
+  char b[80];
+  if (s.days) snprintf(b, sizeof b, "%s started: %s for about %u days", rcpName(), s.name, s.days);
+  else        snprintf(b, sizeof b, "%s started", rcpName());
+  setEvent(b);
+  stageChanged();
+}
+
+// Once a minute: fill in the start date when the clock arrives, move to the next stage when it's due
+void recipeTick() {
+  uint32_t n = nowEpoch();
+  if (n && !plantedAt) { plantedAt = stageStart = n; if (!eventAt) eventAt = n; saveRecipe(); }
+  if (n && stageStart && stageIdx + 1 < stageCount()) {
+    const Stage &c = curStage();
+    uint32_t due = stageStart + c.days * 86400UL;
+    if (c.days && n >= due) setStage(stageIdx + 1, due);
+  }
+  updateTargets();
 }
 
 // The relay board is "low level trigger": IN pulled LOW = relay on.
@@ -274,51 +427,96 @@ void ledShow(bool on) {
   strip.show();
 }
 
+bool inHours(int h, int from, int to) { return from <= to ? (h >= from && h < to) : (h >= from || h < to); }
+
+// Grow light may run for the recipe's light hours, starting at cfg.ledStart
 bool inLedHours() {
-  if (cfg.ledFrom == 0 && cfg.ledTo >= 24) return true;
+  if (tgt.lightH <= 0) return false;
+  if (tgt.lightH >= 24) return true;
   struct tm ti;
   if (!getLocalTime(&ti, 0)) return true;   // no clock yet -> don't block
-  int h = ti.tm_hour;
-  return cfg.ledFrom <= cfg.ledTo ? (h >= cfg.ledFrom && h < cfg.ledTo)
-                                  : (h >= cfg.ledFrom || h < cfg.ledTo);
+  return inHours(ti.tm_hour, cfg.ledStart, (cfg.ledStart + tgt.lightH) % 24);
 }
 
-bool mistTrigger() {
-  return (!isnan(tempC) && tempC >= cfg.mistTemp) ||
-         (cfg.mistHum && !isnan(hum) && hum < cfg.mistHum);
+bool isNight() {
+  if (!cfg.nightPause || cfg.nightFrom == cfg.nightTo) return false;
+  struct tm ti;
+  if (!getLocalTime(&ti, 0)) return false;
+  return inHours(ti.tm_hour, cfg.nightFrom, cfg.nightTo);
 }
 
-bool mistResting() {
+uint32_t mistUsedMs() { return mistTodayMs + (mistOn ? millis() - mistStart : 0); }
+
+// Why automatic mist can't start right now ("" = it can)
+const char *mistBlock() {
+  if (cfg.mistMode == M_OFF) return "off";
+  if (!rcpMist()) return "recipe";
+  if (isNight()) return "night";
+  if (cfg.mistDayMin && mistUsedMs() >= cfg.mistDayMin * 60000UL) return "limit";
+  return "";
+}
+
+bool humFull() { return !isnan(hum) && hum >= tgt.humHi; }
+
+bool mistResting() {   // rest after a humidity burst
   return mistEverRan && !mistOn && millis() - mistEnd < (uint32_t)cfg.mistGapMin * 60000UL;
+}
+long coolWaitS() {     // seconds until the next cooling pulse may start
+  if (!mistEverRan || mistOn) return 0;
+  long w = (long)cfg.coolGapSec - (long)((millis() - mistEnd) / 1000);
+  return w > 0 ? w : 0;
 }
 
 void automationTick() {
   uint32_t now = millis();
 
-  // --- mist: short bursts with a rest in between, never runs dry forever ---
+  // --- daily mist budget resets at midnight ---
+  struct tm ti;
+  if (getLocalTime(&ti, 0) && ti.tm_yday != mistYday) { mistYday = ti.tm_yday; mistTodayMs = 0; }
+
+  // --- too hot: cool with short pulses until 0.5 C under the recipe's max ---
+  if (!isnan(tempC)) {
+    if (tempC > tgt.tHi) coolActive = true;
+    else if (tempC <= tgt.tHi - 0.5f) coolActive = false;
+  }
+
+  // --- mist: short runs with a rest in between, never runs dry forever ---
   bool want = false;
+  uint8_t why = mistWhy;
+  uint32_t len = mistLenMs;
   if (mistStopReq) {                       // "Stop mist" from the app
     mistStopReq = false; mistBurst = false;
     if (cfg.mistMode == M_ON) { cfg.mistMode = M_AUTO; saveCfg(); }
   } else if (mistBurst) {                  // "Mist now": one burst, whatever the mode
-    want = !mistOn || now - mistStart < (uint32_t)cfg.mistOnSec * 1000UL;
+    if (!mistOn) { why = MW_BURST; len = (uint32_t)cfg.mistOnSec * 1000UL; }
+    want = !mistOn || now - mistStart < mistLenMs;
     if (!want) mistBurst = false;
   } else if (cfg.mistMode == M_ON) {
-    want = true;
+    want = true; why = MW_MANUAL; len = MIST_MANUAL_MAX_MS;
     if (mistOn && now - mistStart >= MIST_MANUAL_MAX_MS) {
       want = false; cfg.mistMode = M_OFF; saveCfg();
       Serial.println("Mist: manual ON reached 10 min safety limit -> OFF");
     }
   } else if (cfg.mistMode == M_AUTO) {
-    if (mistOn) want = now - mistStart < (uint32_t)cfg.mistOnSec * 1000UL;
-    else        want = mistTrigger() && !mistResting();
+    if (mistOn) {
+      want = now - mistStart < mistLenMs;
+      if (mistWhy == MW_HUM && humFull()) want = false;   // humidity reached the recipe's max
+      if (mistWhy == MW_MANUAL) want = false;              // switched from On back to Auto
+    } else if (!*mistBlock()) {
+      if (coolActive && !humFull() && coolWaitS() == 0) {
+        want = true; why = MW_COOL; len = (uint32_t)cfg.coolOnSec * 1000UL;
+      } else if (!isnan(hum) && hum < tgt.humLo && !mistResting()) {
+        want = true; why = MW_HUM; len = (uint32_t)cfg.mistOnSec * 1000UL;
+      }
+    }
   }
   if (want != mistOn) {
     mistOn = want;
-    if (want) { mistStart = now; mistEverRan = true; } else mistEnd = now;
+    if (want) { mistStart = now; mistEverRan = true; mistWhy = why; mistLenMs = len; }
+    else      { mistEnd = now; mistTodayMs += now - mistStart; mistWhy = MW_NONE; }
     relayWrite(want);
     stateDirty = true;
-    Serial.printf("Mist %s (mode %s)\n", want ? "ON" : "OFF", MODE_NAMES[cfg.mistMode]);
+    Serial.printf("Mist %s (%s)\n", want ? "ON" : "OFF", want ? MIST_WHY[why] : MODE_NAMES[cfg.mistMode]);
   }
 
   // --- grow light: on below the light threshold, 10% hysteresis to stop flicker ---
@@ -347,10 +545,42 @@ bool setKV(String k, String v) {
     if (v == "auto") m = M_AUTO; else if (v == "on") m = M_ON; else if (v == "off") m = M_OFF; else return false;
     return true;
   };
-  if      (k == "mist")       return mode(cfg.mistMode);
-  else if (k == "mist_burst") { mistBurst = true; if (mistOn) mistStart = millis(); }
+  auto rng = [&](uint8_t &lo, uint8_t &hi, bool isLo, int a, int b) {
+    int x = constrain(v.toInt(), a, b);
+    if (isLo) lo = x; else hi = x;
+    if (lo > hi) { uint8_t t = lo; lo = hi; hi = t; }
+  };
+  if      (k == "mist") {
+    if (!mode(cfg.mistMode)) return false;
+    if (cfg.mistMode == M_ON && mistOn) { mistStart = millis(); mistWhy = MW_MANUAL; mistLenMs = MIST_MANUAL_MAX_MS; }
+  }
+  else if (k == "mist_burst") {
+    mistBurst = true;
+    if (mistOn) { mistStart = millis(); mistWhy = MW_BURST; mistLenMs = (uint32_t)cfg.mistOnSec * 1000UL; }
+  }
   else if (k == "mist_stop")  mistStopReq = true;
-  else if (k == "soil_low")   cfg.soilLow = constrain(v.toInt(), 5, 90);
+  // --- recipes ---
+  else if (k == "recipe") {
+    int idx = -1;
+    if (v == "custom") idx = N_BUILTIN;
+    for (int i = 0; i < N_BUILTIN; i++) if (v == RECIPES[i].id) idx = i;
+    if (idx < 0) return false;
+    plantNow(idx);
+  }
+  else if (k == "planted")    plantNow(rcpIdx);
+  else if (k == "stage_next") { if (stageIdx + 1 >= stageCount()) return false; setStage(stageIdx + 1, nowEpoch()); }
+  else if (k == "stage_prev") { if (stageIdx == 0) return false; setStage(stageIdx - 1, nowEpoch()); }
+  else if (k == "c_soil_lo")  { rng(custom.soilLo, custom.soilHi, true, 0, 100);  stageChanged(); }
+  else if (k == "c_soil_hi")  { rng(custom.soilLo, custom.soilHi, false, 0, 100); stageChanged(); }
+  else if (k == "c_hum_lo")   { rng(custom.humLo, custom.humHi, true, 0, 100);    stageChanged(); }
+  else if (k == "c_hum_hi")   { rng(custom.humLo, custom.humHi, false, 0, 100);   stageChanged(); }
+  else if (k == "c_temp_lo" || k == "c_temp_hi") {
+    int x = constrain(v.toInt(), 0, 50);
+    if (k == "c_temp_lo") custom.tLo = x; else custom.tHi = x;
+    if (custom.tLo > custom.tHi) { int8_t t = custom.tLo; custom.tLo = custom.tHi; custom.tHi = t; }
+    stageChanged();
+  }
+  else if (k == "c_light")    { custom.lightH = constrain(v.toInt(), 0, 24); stageChanged(); }
   else if (k == "mqtt_host") {
     if (v.length() < 7 || v.length() > 39) return false;
     strlcpy(mqttHost, v.c_str(), sizeof mqttHost);
@@ -368,17 +598,20 @@ bool setKV(String k, String v) {
     else return false;
     readAll();
   }
-  else if (k == "mist_temp")  cfg.mistTemp   = constrain(v.toFloat(), 10.0f, 50.0f);
-  else if (k == "mist_hum")   cfg.mistHum    = constrain(v.toInt(), 0, 95);
   else if (k == "mist_on_s")  cfg.mistOnSec  = constrain(v.toInt(), 3, 600);
   else if (k == "mist_gap_m") cfg.mistGapMin = constrain(v.toInt(), 1, 240);
+  else if (k == "cool_on_s")  cfg.coolOnSec  = constrain(v.toInt(), 2, 60);
+  else if (k == "cool_gap_s") cfg.coolGapSec = constrain(v.toInt(), 20, 900);
+  else if (k == "mist_day_m") cfg.mistDayMin = constrain(v.toInt(), 0, 240);
+  else if (k == "night")      cfg.nightPause = (v == "1" || v == "true" || v == "on");
+  else if (k == "night_from") cfg.nightFrom  = constrain(v.toInt(), 0, 23);
+  else if (k == "night_to")   cfg.nightTo    = constrain(v.toInt(), 0, 23);
   else if (k == "relay_inv")  cfg.relayInv   = (v == "1" || v == "true" || v == "on");
   else if (k == "led")        return mode(cfg.ledMode);
   else if (k == "led_light")  cfg.ledLight   = constrain(v.toInt(), 0, 100);
   else if (k == "led_effect") cfg.ledEffect  = (v == "solid") ? 1 : 0;
   else if (k == "led_bright") cfg.ledBright  = constrain(v.toInt(), 0, 255);
-  else if (k == "led_from")   cfg.ledFrom    = constrain(v.toInt(), 0, 23);
-  else if (k == "led_to")     cfg.ledTo      = constrain(v.toInt(), 0, 24);
+  else if (k == "led_start")  cfg.ledStart   = constrain(v.toInt(), 0, 23);
   else if (k == "led_color") {
     if (v.startsWith("#")) v.remove(0, 1);
     if (v.length() != 6) return false;
@@ -398,16 +631,44 @@ void applyCfgChange() {
 
 size_t cfgJson(char *b, size_t n) {
   return snprintf(b, n,
-    "{\"mist\":\"%s\",\"mist_temp\":%.1f,\"mist_hum\":%u,\"mist_on_s\":%u,\"mist_gap_m\":%u,\"relay_inv\":%s,"
+    "{\"mist\":\"%s\",\"mist_on_s\":%u,\"mist_gap_m\":%u,\"cool_on_s\":%u,\"cool_gap_s\":%u,"
+    "\"mist_day_m\":%u,\"night\":%s,\"night_from\":%u,\"night_to\":%u,\"relay_inv\":%s,"
     "\"led\":\"%s\",\"led_light\":%u,\"led_effect\":\"%s\",\"led_color\":\"#%06lx\",\"led_bright\":%u,"
-    "\"led_from\":%u,\"led_to\":%u,\"soil_low\":%u,\"soil_dry\":%u,\"soil_wet\":%u,"
+    "\"led_start\":%u,\"soil_dry\":%u,\"soil_wet\":%u,"
     "\"rain_dry\":%u,\"rain_wet\":%u,\"mqtt_host\":\"%s\"}",
-    MODE_NAMES[cfg.mistMode], cfg.mistTemp, (unsigned)cfg.mistHum, (unsigned)cfg.mistOnSec,
-    (unsigned)cfg.mistGapMin, cfg.relayInv ? "true" : "false",
+    MODE_NAMES[cfg.mistMode], (unsigned)cfg.mistOnSec, (unsigned)cfg.mistGapMin,
+    (unsigned)cfg.coolOnSec, (unsigned)cfg.coolGapSec, (unsigned)cfg.mistDayMin,
+    cfg.nightPause ? "true" : "false", (unsigned)cfg.nightFrom, (unsigned)cfg.nightTo,
+    cfg.relayInv ? "true" : "false",
     MODE_NAMES[cfg.ledMode], (unsigned)cfg.ledLight, cfg.ledEffect ? "solid" : "grow",
-    (unsigned long)cfg.ledColor, (unsigned)cfg.ledBright, (unsigned)cfg.ledFrom, (unsigned)cfg.ledTo,
-    (unsigned)cfg.soilLow, (unsigned)cfg.soilDry, (unsigned)cfg.soilWet,
+    (unsigned long)cfg.ledColor, (unsigned)cfg.ledBright, (unsigned)cfg.ledStart,
+    (unsigned)cfg.soilDry, (unsigned)cfg.soilWet,
     (unsigned)cfg.rainDry, (unsigned)cfg.rainWet, mqttHost);
+}
+
+// All recipes for the app's Plant tab (the custom one carries its current values)
+String recipesJson() {
+  String s; s.reserve(3200);
+  char b[200];
+  s = "[";
+  for (int r = 0; r <= N_BUILTIN; r++) {
+    bool cu = r == N_BUILTIN;
+    const Recipe *R = cu ? nullptr : &RECIPES[r];
+    snprintf(b, sizeof b, "%s{\"id\":\"%s\",\"name\":\"%s\",\"icon\":\"%s\",\"desc\":\"%s\",\"mist\":%s,\"stages\":[",
+             r ? "," : "", cu ? "custom" : R->id, cu ? "Custom" : R->name, cu ? "cog" : R->icon,
+             cu ? "Your own ranges for any plant." : R->desc, (cu || R->mist) ? "true" : "false");
+    s += b;
+    int n = cu ? 1 : R->n;
+    for (int i = 0; i < n; i++) {
+      const Stage &t = cu ? custom : R->st[i];
+      snprintf(b, sizeof b, "%s{\"name\":\"%s\",\"days\":%u,\"soil\":[%u,%u],\"hum\":[%u,%u],\"temp\":[%d,%d],\"light\":%u}",
+               i ? "," : "", t.name, t.days, t.soilLo, t.soilHi, t.humLo, t.humHi, t.tLo, t.tHi, t.lightH);
+      s += b;
+    }
+    s += "]}";
+  }
+  s += "]";
+  return s;
 }
 
 // ---------- 24 h history: one sample every 5 min, kept in RAM ----------
@@ -418,6 +679,7 @@ Sample hist[HIST_N];
 int histCount = 0, histHead = 0;      // head = next slot to write
 uint32_t lastHist = 0;
 uint8_t  histFlags = 0;               // activity seen during the current 5 min
+void insights();
 
 void histTick() {
   uint32_t now = millis();
@@ -435,6 +697,42 @@ void histTick() {
   histFlags = 0;
   histHead = (histHead + 1) % HIST_N;
   if (histCount < HIST_N) histCount++;
+  insights();
+}
+
+// i = 0 is the oldest saved sample
+const Sample &histAt(int i) { return hist[(histHead - histCount + i + 2 * HIST_N) % HIST_N]; }
+
+// ---------- insights: in-range score and water forecast ----------
+int score = -1;        // % of the last 24 h with soil, air and temperature inside the recipe's ranges
+int waterInH = -1;     // hours until the soil reaches the recipe's minimum; -1 = learning, -2 = not soon
+
+void insights() {
+  // score
+  int ok = 0, n = histCount;
+  for (int i = 0; i < n; i++) {
+    const Sample &s = histAt(i);
+    bool good = s.s >= tgt.soilLo - 0.5f && s.s <= tgt.soilHi + 0.5f;
+    if (s.flags & 4) good = good && s.t10 >= tgt.tLo * 10 && s.t10 <= tgt.tHi * 10;
+    if (s.flags & 8) good = good && s.h >= tgt.humLo - 0.5f && s.h <= tgt.humHi + 0.5f;
+    if (good) ok++;
+  }
+  score = n >= 3 ? ok * 100 / n : -1;
+
+  // water forecast: how fast the soil dried over the last 6 h (since the last watering)
+  if (thirsty()) { waterInH = 0; return; }
+  int m = min(histCount, 72), from = histCount - m;
+  for (int i = histCount - m + 1; i < histCount; i++)
+    if ((int)histAt(i).s - (int)histAt(i - 1).s >= 5) from = i;   // watered here
+  int k = histCount - from;
+  if (k < 12) { waterInH = -1; return; }                            // need an hour of data
+  float sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (int j = 0; j < k; j++) { float y = histAt(from + j).s; sx += j; sy += y; sxx += j * j; sxy += j * y; }
+  float slope = (k * sxy - sx * sy) / (k * sxx - sx * sx);           // % per sample
+  float perH = slope * 3600000.0f / HIST_EVERY_MS;
+  if (perH > -0.1f) { waterInH = -2; return; }                      // not drying out
+  float h = (soilPct - tgt.soilLo) / -perH;
+  waterInH = h > 168 ? -2 : max(1, (int)lroundf(h));
 }
 
 // ---------- JSON ----------
@@ -443,10 +741,13 @@ size_t buildJson(char *b, size_t n) {
   if (isnan(tempC)) strcpy(t, "null"); else snprintf(t, sizeof t, "%.1f", tempC);
   if (isnan(hum))   strcpy(h, "null"); else snprintf(h, sizeof h, "%.0f", hum);
   bool on = WiFi.isConnected();
-  uint32_t ms = millis();
-  long left = mistOn ? max(0L, (long)cfg.mistOnSec - (long)((ms - mistStart) / 1000)) : 0;
+  uint32_t ms = millis(), ep = nowEpoch();
+  long left = mistOn ? max(0L, (long)(mistLenMs / 1000) - (long)((ms - mistStart) / 1000)) : 0;
   long rest = mistResting() ? (long)cfg.mistGapMin * 60 - (long)((ms - mistEnd) / 1000) : 0;
   long last = !mistEverRan ? -1 : mistOn ? 0 : (long)((ms - mistEnd) / 1000);
+  const Stage &st = curStage();
+  long evAge = (eventMsg[0] && eventAt && ep >= eventAt) ? (long)(ep - eventAt) : -1;
+  int sd = stageDayNum();
   return snprintf(b, n,
     "{\"device\":\"SoundMind Plant Station\",\"version\":\"" FW_VERSION "\",\"id\":\"%s\","
     "\"temp_c\":%s,\"temp_status\":\"%s\",\"humidity\":%s,\"humidity_status\":\"%s\","
@@ -455,6 +756,11 @@ size_t buildJson(char *b, size_t n) {
     "\"rain\":%s,\"rain_pct\":%d,\"rain_status\":\"%s\",\"rain_raw\":%d,"
     "\"mist\":%s,\"mist_mode\":\"%s\",\"led\":%s,\"led_mode\":\"%s\","
     "\"health\":\"%s\",\"health_level\":%d,\"mist_left_s\":%ld,\"mist_rest_s\":%ld,\"mist_last_s\":%ld,"
+    "\"mist_why\":\"%s\",\"mist_block\":\"%s\",\"mist_today_s\":%lu,\"cooling\":%s,\"cool_wait_s\":%ld,"
+    "\"recipe\":\"%s\",\"recipe_name\":\"%s\",\"stage\":\"%s\",\"stage_idx\":%d,\"stage_count\":%d,"
+    "\"day\":%d,\"stage_day\":%d,\"stage_days\":%u,\"ramp\":%d,"
+    "\"t_soil\":[%.0f,%.0f],\"t_hum\":[%.0f,%.0f],\"t_temp\":[%.0f,%.0f],\"t_light\":%d,"
+    "\"score\":%d,\"water_in_h\":%d,\"event\":\"%s\",\"event_age_s\":%ld,\"clock\":%s,"
     "\"rssi\":%d,\"ip\":\"%s\",\"mqtt\":%s,\"uptime_s\":%lu}",
     devId, t, tempStatus(), h, humStatus(),
     lightPct, lightStatus(),
@@ -462,6 +768,11 @@ size_t buildJson(char *b, size_t n) {
     raining ? "true" : "false", rainPct, rainStatus(), rainRaw,
     mistOn ? "true" : "false", MODE_NAMES[cfg.mistMode], ledLit ? "true" : "false", MODE_NAMES[cfg.ledMode],
     healthMsg(), healthLevel(), left, rest, last,
+    MIST_WHY[mistWhy], mistBlock(), (unsigned long)(mistUsedMs() / 1000), coolActive ? "true" : "false", coolWaitS(),
+    rcpId(), rcpName(), st.name, stageIdx, stageCount(),
+    dayNum(), sd, st.days, tgt.rampPct,
+    tgt.soilLo, tgt.soilHi, tgt.humLo, tgt.humHi, tgt.tLo, tgt.tHi, tgt.lightH,
+    score, waterInH, eventMsg, evAge, ep ? "true" : "false",
     on ? WiFi.RSSI() : 0, on ? WiFi.localIP().toString().c_str() : "",
     mqtt.connected() ? "true" : "false", (unsigned long)(millis() / 1000));
 }
@@ -481,7 +792,7 @@ bool oledPresent() {
 int centerX(const char *s) { return (128 - oled.getStrWidth(s)) / 2; }
 
 void drawDots(int active) {
-  const int n = 8, x0 = 64 - (n - 1) * 4;
+  const int n = 9, x0 = 64 - (n - 1) * 4;   // one dot per slide
   for (int i = 0; i < n; i++) {
     if (i == active) oled.drawDisc(x0 + i * 8, 61, 2);
     else             oled.drawPixel(x0 + i * 8, 61);
@@ -599,14 +910,14 @@ void bootScreen() {
 }
 
 // ---------- slides ----------
-enum Slide { S_DASH, S_SOIL, S_TEMP, S_HUM, S_LIGHT, S_RAIN, S_CARE, S_NET };
-const uint8_t SEQ[] = { S_DASH, S_SOIL, S_TEMP, S_HUM, S_LIGHT, S_RAIN, S_CARE, S_NET };
+enum Slide { S_DASH, S_PLANT, S_SOIL, S_TEMP, S_HUM, S_LIGHT, S_RAIN, S_CARE, S_NET };
+const uint8_t SEQ[] = { S_DASH, S_PLANT, S_SOIL, S_TEMP, S_HUM, S_LIGHT, S_RAIN, S_CARE, S_NET };
 const int SEQ_LEN = sizeof(SEQ);
 int seqIdx = 0, stepCount = 0;
 Slide cur = S_DASH;
 uint32_t slideStart = 0;
 
-uint32_t slideDuration(Slide s) { return s == S_DASH ? 10000 : 4000; }
+uint32_t slideDuration(Slide s) { return s == S_DASH ? 10000 : s == S_PLANT ? 6000 : 4000; }
 
 void drawDash() {
   char b[24];
@@ -670,6 +981,40 @@ void drawDetail(const char *title, const unsigned char *icon, const char *big, c
   drawDots(dot);
 }
 
+// Plant slide: recipe, stage, day count, score and water forecast
+void drawPlant() {
+  char b[40];
+  oled.setFont(u8g2_font_7x13B_tr);
+  oled.drawXBMP(0, 2, 8, 8, ICON_PLANT);
+  oled.drawStr(12, 11, rcpName());
+  oled.drawHLine(0, 14, 128);
+  oled.setFont(u8g2_font_6x10_tr);
+
+  const Stage &st = curStage();
+  oled.drawStr(0, 25, st.name);
+  int d = dayNum();
+  if (d) { snprintf(b, sizeof b, "Day %d", d); oled.drawStr(128 - oled.getStrWidth(b), 25, b); }
+
+  int sd = stageDayNum();
+  if (st.days && sd) drawBar(0, 28, 128, 7, (sd - 1) * 100 / st.days);
+  else               oled.drawHLine(0, 31, 128);
+
+  if (stageIdx + 1 < stageCount()) {
+    const Stage &nx = stageAt(stageIdx + 1);
+    if (st.days && sd) snprintf(b, sizeof b, "Next: %s in %dd", nx.name, max(0, (int)st.days - sd + 1));
+    else               snprintf(b, sizeof b, "Next: %s", nx.name);
+  } else strlcpy(b, stageCount() > 1 ? "Final stage" : "Steady targets", sizeof b);
+  oled.drawStr(0, 45, b);
+
+  if (score >= 0) snprintf(b, sizeof b, "Happy %d%%", score); else strlcpy(b, "Learning", sizeof b);
+  oled.drawStr(0, 56, b);
+  if (waterInH == 0)      strlcpy(b, "Water now", sizeof b);
+  else if (waterInH > 0)  snprintf(b, sizeof b, "Water %dh", waterInH);
+  else                    b[0] = 0;
+  oled.drawStr(128 - oled.getStrWidth(b), 56, b);
+  drawDots(1);
+}
+
 // Mist & light slide: what the outputs are doing and why
 void drawCare() {
   char b[32];
@@ -679,20 +1024,24 @@ void drawCare() {
   oled.drawHLine(0, 14, 128);
   oled.setFont(u8g2_font_6x10_tr);
 
-  oled.drawStr(0, 26, mistOn ? "Mist: SPRAYING" : "Mist: off");
+  oled.drawStr(0, 26, mistOn ? (mistWhy == MW_COOL ? "Mist: COOLING" : "Mist: SPRAYING") : "Mist: off");
   oled.drawStr(128 - oled.getStrWidth(MODE_LABELS[cfg.mistMode]), 26, MODE_LABELS[cfg.mistMode]);
-  if (cfg.mistMode == M_AUTO) {
-    uint32_t now = millis();
-    if (mistOn) snprintf(b, sizeof b, " %lus left", (unsigned long)(cfg.mistOnSec - (now - mistStart) / 1000));
-    else if (mistResting()) snprintf(b, sizeof b, " resting %lu min",
-                              (unsigned long)((cfg.mistGapMin * 60000UL - (now - mistEnd)) / 60000 + 1));
-    else snprintf(b, sizeof b, " sprays at %.0fC+", cfg.mistTemp);
-  } else strlcpy(b, cfg.mistMode == M_ON ? " manual on" : " switched off", sizeof b);
+  const char *blk = mistBlock();
+  uint32_t now = millis();
+  if (mistOn) snprintf(b, sizeof b, " %lds left", max(0L, (long)(mistLenMs / 1000) - (long)((now - mistStart) / 1000)));
+  else if (cfg.mistMode == M_AUTO && *blk)
+    strlcpy(b, !strcmp(blk, "night") ? " paused for night" : !strcmp(blk, "limit") ? " daily limit used"
+                                                                                     : " off for recipe", sizeof b);
+  else if (cfg.mistMode == M_AUTO && coolActive) snprintf(b, sizeof b, " cooling, next %lds", coolWaitS());
+  else if (cfg.mistMode == M_AUTO && mistResting())
+    snprintf(b, sizeof b, " resting %lu min", (unsigned long)((cfg.mistGapMin * 60000UL - (now - mistEnd)) / 60000 + 1));
+  else if (cfg.mistMode == M_AUTO) snprintf(b, sizeof b, " cools above %.0fC", tgt.tHi);
+  else strlcpy(b, cfg.mistMode == M_ON ? " manual on" : " switched off", sizeof b);
   oled.drawStr(0, 37, b);
 
   oled.drawStr(0, 51, ledLit ? "Light: ON" : "Light: off");
   oled.drawStr(128 - oled.getStrWidth(MODE_LABELS[cfg.ledMode]), 51, MODE_LABELS[cfg.ledMode]);
-  drawDots(6);
+  drawDots(7);
 }
 
 // Network slide: details on the left, QR to open the web dashboard on the right
@@ -761,29 +1110,30 @@ void drawSlide() {
   oled.clearBuffer();
   switch (cur) {
     case S_DASH:  drawDash(); break;
+    case S_PLANT: drawPlant(); break;
     case S_SOIL:  snprintf(b, sizeof b, "%d", soilPct);
-                  drawDetail("SOIL MOISTURE", ICON_PLANT, b, "%", false, soilStatus(), soilPct, 1);
+                  drawDetail("SOIL MOISTURE", ICON_PLANT, b, "%", false, soilStatus(), soilPct, 2);
                   if (thirsty()) drawWarning();
                   break;
     case S_TEMP:  if (isnan(tempC)) strcpy(b, "--"); else snprintf(b, sizeof b, "%.1f", tempC);
-                  drawDetail("TEMPERATURE", ICON_TEMP, b, "C", true, tempStatus(), -1, 2);
+                  drawDetail("TEMPERATURE", ICON_TEMP, b, "C", true, tempStatus(), -1, 3);
                   if (tempAlert()) drawWarning();
                   break;
     case S_HUM:   if (isnan(hum)) strcpy(b, "--"); else snprintf(b, sizeof b, "%.0f", hum);
-                  drawDetail("AIR HUMIDITY", ICON_DROP, b, "%", false, humStatus(), isnan(hum) ? 0 : (int)hum, 3);
+                  drawDetail("AIR HUMIDITY", ICON_DROP, b, "%", false, humStatus(), isnan(hum) ? 0 : (int)hum, 4);
                   if (humAlert()) drawWarning();
                   break;
     case S_LIGHT: snprintf(b, sizeof b, "%d", lightPct);
-                  drawDetail("SUNLIGHT", ICON_SUN, b, "%", false, lightStatus(), lightPct, 4); break;
+                  drawDetail("SUNLIGHT", ICON_SUN, b, "%", false, lightStatus(), lightPct, 5); break;
     case S_RAIN:  snprintf(b, sizeof b, "%d", rainPct);
-                  drawDetail("RAIN", ICON_RAIN, b, "%", false, rainStatus(), rainPct, 5); break;
+                  drawDetail("RAIN", ICON_RAIN, b, "%", false, rainStatus(), rainPct, 6); break;
     case S_CARE:  drawCare(); break;
     case S_NET:   drawNet(); break;
   }
   oled.sendBuffer();
 }
 
-const char *SLIDE_NAMES[] = { "dashboard", "soil", "temperature", "humidity", "sunlight", "rain", "mist & light", "network" };
+const char *SLIDE_NAMES[] = { "dashboard", "plant", "soil","temperature", "humidity", "sunlight", "rain", "mist & light", "network" };
 
 void nextSlide() {
   seqIdx = (seqIdx + 1) % SEQ_LEN;
@@ -810,17 +1160,18 @@ void pubDiscovery(const char *comp, const char *key, const char *name, const cha
   mqtt.publish(topic, p, true);
 }
 
-// Home Assistant dropdown (Auto / On / Off) that writes to <base>/set/<key>
-void pubSelect(const char *key, const char *name, const char *field) {
-  char topic[96], p[720];
-  snprintf(topic, sizeof topic, "homeassistant/select/sm_plant_%s/%s_mode/config", devId, key);
+// Home Assistant dropdown that writes to <base>/set/<key>; options is a JSON list
+void pubSelect(const char *key, const char *name, const char *field,
+               const char *options = "[\"auto\",\"on\",\"off\"]", const char *suffix = "_mode") {
+  char topic[96], p[900];
+  snprintf(topic, sizeof topic, "homeassistant/select/sm_plant_%s/%s%s/config", devId, key, suffix);
   snprintf(p, sizeof p,
-    "{\"name\":\"%s\",\"uniq_id\":\"sm_plant_%s_%s_mode\",\"stat_t\":\"" MQTT_BASE "/state\","
+    "{\"name\":\"%s\",\"uniq_id\":\"sm_plant_%s_%s%s\",\"stat_t\":\"" MQTT_BASE "/state\","
     "\"avty_t\":\"" MQTT_BASE "/status\",\"val_tpl\":\"{{ value_json.%s }}\","
-    "\"cmd_t\":\"" MQTT_BASE "/set/%s\",\"options\":[\"auto\",\"on\",\"off\"],"
+    "\"cmd_t\":\"" MQTT_BASE "/set/%s\",\"options\":%s,"
     "\"dev\":{\"ids\":[\"sm_plant_%s\"],\"name\":\"SoundMind Plant Station\","
     "\"mf\":\"SoundMind\",\"mdl\":\"ESP32 Plant Station\",\"sw\":\"" FW_VERSION "\"}}",
-    name, devId, key, field, key, devId);
+    name, devId, key, suffix, field, key, options, devId);
   mqtt.publish(topic, p, true);
 }
 
@@ -848,13 +1199,24 @@ void publishAllDiscovery() {
   pubDiscovery("binary_sensor", "rain", "Rain",       "rain",          "",    "moisture", true);
   pubDiscovery("binary_sensor", "mist", "Mist Running", "mist",        "",    "running", true);
   pubDiscovery("binary_sensor", "led",  "Grow Light",   "led",         "",    "light", true);
+  pubDiscovery("sensor", "recipe",   "Plant Recipe",  "recipe_name",   "",    "");
+  pubDiscovery("sensor", "stage",    "Plant Stage",   "stage",         "",    "");
+  pubDiscovery("sensor", "day",      "Plant Day",     "day",           "d",   "");
+  pubDiscovery("sensor", "score",    "Plant In Range", "score",        "%",   "");
+  pubDiscovery("sensor", "water_in", "Water In",      "water_in_h",    "h",   "");
   pubSelect("mist", "Mist Mode",       "mist_mode");
   pubSelect("led",  "Grow Light Mode", "led_mode");
+  String opts = "[";
+  for (int i = 0; i < N_BUILTIN; i++) { opts += "\""; opts += RECIPES[i].id; opts += "\","; }
+  opts += "\"custom\"]";
+  pubSelect("recipe", "Plant Recipe Select", "recipe", opts.c_str(), "");
 }
 
+static char jsonBuf[1600];   // shared by the API, MQTT and the serial log (all on the loop task)
+
 void publishState() {
-  char b[900];
-  buildJson(b, sizeof b);
+  char *b = jsonBuf;
+  buildJson(b, sizeof jsonBuf);
   mqtt.publish(MQTT_BASE "/state", b, true);
 }
 
@@ -961,9 +1323,13 @@ void setupWeb() {
     delay(800); wm.resetSettings(); ESP.restart();
   });
   server.on("/api/data", HTTP_GET, []() {
-    char b[900]; buildJson(b, sizeof b);
+    buildJson(jsonBuf, sizeof jsonBuf);
     server.sendHeader("Access-Control-Allow-Origin", "*");
-    server.send(200, "application/json", b);
+    server.send(200, "application/json", jsonBuf);
+  });
+  server.on("/api/recipes", HTTP_GET, []() {
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    server.send(200, "application/json", recipesJson());
   });
   // Read settings (no args) or change them: /api/control?mist=on&led_color=%23ff0000
   server.on("/api/control", HTTP_GET, []() {
@@ -971,7 +1337,7 @@ void setupWeb() {
     for (int i = 0; i < server.args(); i++)
       if (setKV(server.argName(i), server.arg(i))) changed = true;
     if (changed) applyCfgChange();
-    char b[640]; cfgJson(b, sizeof b);
+    char b[900]; cfgJson(b, sizeof b);
     server.sendHeader("Access-Control-Allow-Origin", "*");
     server.send(200, "application/json", b);
   });
@@ -1079,6 +1445,7 @@ void setup() {
   // Outputs first, so the mist relay and LEDs are off from the very start
   prefs.begin("sm", false);
   loadCfg();
+  loadRecipe();
   relayWrite(false);
   strip.begin();
   strip.clear();
@@ -1113,7 +1480,7 @@ void setup() {
   wm.setHostname(HOSTNAME);
   wm.setConnectTimeout(15);
   wm.setConfigPortalBlocking(false);
-  mqtt.setBufferSize(1024);
+  mqtt.setBufferSize(1800);
   mqtt.setCallback(mqttCallback);
   mqtt.setSocketTimeout(3);
 
@@ -1147,12 +1514,14 @@ void loop() {
     lastRead = now;
     readAll();
   }
+  static uint32_t lastRecipe = 0;
+  if (now - lastRecipe >= 60000 || lastRecipe == 0) { lastRecipe = now ? now : 1; recipeTick(); }
   automationTick();
   histTick();
   if (now - lastLog >= 2000) {
     lastLog = now;
-    char b[900]; buildJson(b, sizeof b);
-    Serial.println(b);
+    buildJson(jsonBuf, sizeof jsonBuf);
+    Serial.println(jsonBuf);
   }
 
   // OLED recovery: re-init when it comes back after a glitch, and refresh

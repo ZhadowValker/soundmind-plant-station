@@ -1,5 +1,5 @@
 // SoundMind Plant Station - phone app (served at "/")
-// Single file, no internet needed: Home / Rules / History / Settings.
+// Single file, no internet needed: Home / Plant / Rules / History / Settings.
 #pragma once
 #include <Arduino.h>
 
@@ -137,10 +137,29 @@ svg.chart text{font-size:9.5px;fill:var(--mute);font-family:inherit}
 .tin:focus{border-color:var(--acc)}
 .bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px;margin-right:6px;vertical-align:-2px}
 .bars i{width:3px;border-radius:1px;background:var(--line2)}.bars i.f{background:var(--acc)}
+/* plant */
+.rgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rc{all:unset;box-sizing:border-box;cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:9px;transition:transform .15s}
+.rc:active{transform:scale(.97)}.rc.on{border:2px solid var(--acc);padding:13px}
+.rc b{font-size:14.5px;display:block}.rc span{font-size:12px;color:var(--sub);line-height:1.35;display:block;margin-top:2px}
+.rc .ico{width:36px;height:36px;border-radius:11px}
+.tl{display:flex;gap:4px;margin:16px 0 6px}
+.tl div{height:8px;border-radius:4px;background:var(--track);position:relative;overflow:hidden}
+.tl div.done{background:var(--acc)}.tl div i{position:absolute;top:0;bottom:0;left:0;background:var(--acc)}
+.tln{display:flex;gap:4px;font-size:11px;color:var(--mute)}
+.tln span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tln span.on{color:var(--ink);font-weight:700}
+.pnote{font-size:13px;color:var(--sub);margin-top:12px}
+.trow{padding:12px 0;border-top:1px solid var(--line)}.trow:first-child{border-top:0;padding-top:0}.trow:last-child{padding-bottom:0}
+.trh{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;margin-bottom:9px}
+.trh b{font-weight:650}.trh span{color:var(--sub);text-align:right}
+.tbar{position:relative;height:10px;border-radius:5px;background:var(--track)}
+.tbar .bd{position:absolute;top:0;bottom:0;border-radius:5px;background:var(--oks);box-shadow:inset 0 0 0 1.5px var(--ok)}
+.tbar .dt{position:absolute;top:-4px;width:18px;height:18px;margin-left:-9px;border-radius:50%;border:3px solid var(--card)}
+.tv{font-weight:750;color:var(--acc);background:var(--accs);border-radius:10px;padding:3px 8px;font-variant-numeric:tabular-nums}
 /* chrome */
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--glass);backdrop-filter:saturate(180%) blur(18px);-webkit-backdrop-filter:saturate(180%) blur(18px);border-top:1px solid var(--line);padding:7px 8px calc(7px + env(safe-area-inset-bottom));z-index:9}
 nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
-.tab{all:unset;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:650;color:var(--mute);padding:5px 14px;border-radius:12px;transition:color .2s}
+.tab{all:unset;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:650;color:var(--mute);padding:5px 8px;border-radius:12px;transition:color .2s}
 .tab.on{color:var(--acc)}
 .tab svg{transition:transform .2s}.tab.on svg{transform:translateY(-1px)}
 #toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translate(-50%,16px);opacity:0;background:var(--ink);color:var(--bg);padding:11px 18px;border-radius:99px;font-size:14px;font-weight:650;transition:all .25s cubic-bezier(.2,.8,.2,1);pointer-events:none;z-index:10;display:flex;gap:8px;align-items:center;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.18)}
@@ -160,6 +179,8 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
  <div class=c><b id=soilv>--</b><small>soil moisture</small></div></div>
  <div><div class=eyebrow>Plant health</div><h1 id=headline>Connecting&hellip;</h1><p id=detail>Getting the latest readings.</p></div>
 </div>
+<div class="card hint" id=evhint hidden><div class="ico t-ok" data-i="sprout:19"></div><div><b>Plant update</b><span id=evT></span></div>
+<button class="btn sm ghost" id=evX>OK</button></div>
 <div class="card hint" id=calhint hidden><div class="ico t-info" data-i="target:19"></div><div><b>Calibrate the soil sensor</b>Two taps make the moisture reading accurate.</div>
 <button class="btn sm" onclick="go('settings')">Set up</button></div>
 <div class=qa>
@@ -172,35 +193,53 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
 <p class=foot id=foot></p>
 </section>
 
+<!-- ============ PLANT ============ -->
+<section class=page id=plant hidden>
+<div class=ph>Plant</div><p class=psub>Pick a recipe. The station follows its targets and moves through the growth stages by itself.</p>
+<div class=card id=pHero></div>
+<div class=qa id=pStats></div>
+<div class=sec>Targets right now</div>
+<div class=card id=pTargets></div>
+<div class=sec>Recipes</div>
+<div class=rgrid id=pList></div>
+<div class=card id=pCustom hidden style="margin-top:12px">
+ <div class=rule-h><div class="ico t-mute" data-i="cog:20"></div><b>Your custom recipe</b></div>
+ <div class=sent>Soil moisture between <input class=pin type=number inputmode=numeric data-c=c_soil_lo min=0 max=100> and <input class=pin type=number inputmode=numeric data-c=c_soil_hi min=0 max=100>%.</div>
+ <div class=sent>Air humidity between <input class=pin type=number inputmode=numeric data-c=c_hum_lo min=0 max=100> and <input class=pin type=number inputmode=numeric data-c=c_hum_hi min=0 max=100>%.</div>
+ <div class=sent>Temperature between <input class=pin type=number inputmode=numeric data-c=c_temp_lo min=0 max=50> and <input class=pin type=number inputmode=numeric data-c=c_temp_hi min=0 max=50> &deg;C.</div>
+ <div class=sent>Grow light <input class=pin type=number inputmode=numeric data-c=c_light min=0 max=24> hours a day.</div>
+</div>
+<p class=foot>Soil readings are most accurate after calibration in Settings.</p>
+</section>
+
 <!-- ============ RULES ============ -->
 <section class=page id=rules hidden>
-<div class=ph>Rules</div><p class=psub>Your plant station follows these on its own. Changes save straight away.</p>
+<div class=ph>Rules</div><p class=psub>How the station reaches your recipe's targets. Changes save straight away.</p>
 
 <div class=card id=rMist>
- <div class=rule-h><div class="ico t-info" data-i="fog:20"></div><b>Mist when it's hot</b><label class=sw><input type=checkbox data-sw=mist aria-label="Mist rule"><span></span></label></div>
- <div class=sent>When it's <input class=pin type=number inputmode=decimal data-k=mist_temp step=0.5 min=10 max=50 style="width:3.9em"> &deg;C or warmer, spray for
- <input class=pin type=number inputmode=numeric data-k=mist_on_s min=3 max=600> seconds, then rest <input class=pin type=number inputmode=numeric data-k=mist_gap_m min=1 max=240> minutes.</div>
- <div class="sent s2">Also spray when air humidity drops below <input class=pin type=number inputmode=numeric data-k=mist_hum min=0 max=95>% &middot; 0 turns this off</div>
+ <div class=rule-h><div class="ico t-info" data-i="fog:20"></div><b>Mist</b><label class=sw><input type=checkbox data-sw=mist aria-label="Mist rule"><span></span></label></div>
+ <div class=sent><b>Cool down:</b> above <span class=tv id=rTHi>--</span>, mist <input class=pin type=number inputmode=numeric data-k=cool_on_s min=2 max=60> s, wait
+ <input class=pin type=number inputmode=numeric data-k=cool_gap_s min=20 max=900 style="width:3.9em"> s and check again.</div>
+ <div class=sent><b>Raise humidity:</b> below <span class=tv id=rHLo>--</span>, spray <input class=pin type=number inputmode=numeric data-k=mist_on_s min=3 max=600> s, then rest
+ <input class=pin type=number inputmode=numeric data-k=mist_gap_m min=1 max=240> min.</div>
+ <div class="sent s2">Always stops when air reaches <span class=tv id=rHHi>--</span>. At most <input class=pin type=number inputmode=numeric data-k=mist_day_m min=0 max=240> min a day &middot; 0 = no limit.</div>
+ <div class=srow style="margin-top:8px"><div class=k>Pause at night<small>From <select class=pin data-k=night_from id=selNF></select> to <select class=pin data-k=night_to id=selNT></select>. Wet leaves overnight invite fungus.</small></div>
+ <label class=sw><input type=checkbox data-k=night aria-label="Pause mist at night"><span></span></label></div>
  <div class=banner id=mistManual hidden><span>Mist is switched on by hand</span><button class="btn sm" onclick="ctl('mist=auto','Mist back on auto')">Back to auto</button></div>
- <div class=note><span data-i="shield:15"></span>Mist started by hand always stops after 10 minutes, so the disc never runs dry.</div>
+ <div class=note><span data-i="shield:15"></span><span id=rMistNote>Temperature and humidity limits come from your recipe on the Plant tab. Mist started by hand always stops after 10 minutes.</span></div>
 </div>
 
 <div class=card id=rLight>
  <div class=rule-h><div class="ico t-vio" data-i="bulb:20"></div><b>Grow light</b><label class=sw><input type=checkbox data-sw=led aria-label="Grow light rule"><span></span></label></div>
- <div class=sent>Turn on when sunlight is below <input class=pin type=number inputmode=numeric data-k=led_light min=0 max=100>%, between
- <select class=pin data-k=led_from id=selFrom></select> and <select class=pin data-k=led_to id=selTo></select>.</div>
+ <div class=sent>Turn on when sunlight is below <input class=pin type=number inputmode=numeric data-k=led_light min=0 max=100>%, from
+ <select class=pin data-k=led_start id=selFrom></select> for <span class=tv id=rLH>--</span> <span id=rLTo></span>.</div>
  <div class=banner id=lightManual hidden><span>Light is switched on by hand</span><button class="btn sm" onclick="ctl('led=auto','Light back on auto')">Back to auto</button></div>
  <div class=lbl2><span>Colour</span><em id=swName>Grow</em></div>
  <div class=sws id=sws></div>
  <div class=lbl2><span>Brightness</span><em id=brightv>47%</em></div>
  <input type=range min=5 max=255 step=1 data-k=led_bright aria-label=Brightness>
  <div class=strip id=strip aria-hidden=true></div>
-</div>
-
-<div class=card>
- <div class=rule-h><div class="ico t-bad" data-i="drop:20"></div><b>Dry soil warning</b></div>
- <div class=sent>Say the plant needs water when soil moisture is below <input class=pin type=number inputmode=numeric data-k=soil_low min=5 max=90>%.</div>
- <div class=note><span data-i="alert:15"></span>Shows on the Home screen, the OLED and in Home Assistant.</div>
+ <div class=note><span data-i="sun:15"></span>Light hours per day come from your recipe and change with each growth stage.</div>
 </div>
 </section>
 
@@ -264,6 +303,7 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
 
 <nav class=tabs><div class=in>
 <button class="tab on" data-t=home><span data-i="home:22"></span>Home</button>
+<button class=tab data-t=plant><span data-i="sprout:22"></span>Plant</button>
 <button class=tab data-t=rules><span data-i="zap:22"></span>Rules</button>
 <button class=tab data-t=history><span data-i="chart:22"></span>History</button>
 <button class=tab data-t=settings><span data-i="cog:22"></span>Settings</button>
@@ -294,11 +334,15 @@ upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12
 chip:'<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/>',
 link:'<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
 target:'<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
-x:'<path d="M18 6 6 18M6 6l12 12"/>'};
+x:'<path d="M18 6 6 18M6 6l12 12"/>',
+sprout:'<path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/>',
+trees:'<path d="M10 10v.2A3 3 0 0 1 8.9 16H5a3 3 0 0 1-1-5.8V10a3 3 0 0 1 6 0Z"/><path d="M7 16v6M13 19v3"/><path d="M12 19h8.3a1 1 0 0 0 .7-1.7L18 14h.3a1 1 0 0 0 .7-1.7L16 9h.2a1 1 0 0 0 .8-1.7L13 3l-1.4 1.5"/>',
+seed:'<path d="M10.17 6.6C9.95 7.48 9.64 8.36 9 9s-1.52.95-2.4 1.17A6 6 0 0 0 8 22c7.73 0 14-6.27 14-14a6 6 0 0 0-11.83-1.4Z"/><path d="M5.34 10.62a4 4 0 1 0 5.28-5.28"/>',
+cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'};
 const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
 function ic(n,s){s=s||20;return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+IC[n]+'</svg>'}
 function icons(r){(r||document).querySelectorAll('[data-i]').forEach(e=>{const p=e.dataset.i.split(':');e.innerHTML=ic(p[0],+p[1]||20);e.removeAttribute('data-i')})}
-let D=null,S=null,H=null,fails=0,range=288,tab='home',busy=false;
+let D=null,S=null,H=null,R=null,fails=0,range=288,tab='home',busy=false;
 
 /* ---------- helpers ---------- */
 const hr=h=>{h=h%24;return h==0?'12 AM':h<12?h+' AM':h==12?'12 PM':(h-12)+' PM'};
@@ -311,20 +355,25 @@ async function api(p){const r=await fetch(p,{cache:'no-store'});if(!r.ok)throw r
 function live(ok){const l=$('#live');l.classList.toggle('off',!ok);l.lastChild.textContent=ok?'Live':'Offline'}
 
 /* ---------- data ---------- */
-async function poll(){if(busy)return;busy=true;try{D=await api('/api/data');fails=0;live(true);render()}catch(e){if(++fails>1)live(false)}busy=false}
+async function poll(){if(busy)return;busy=true;try{D=await api('/api/data');fails=0;live(true);render()}catch(e){if(++fails>1)live(false)}busy=false;if(!R&&D)loadRecipes()}
 async function ctl(q,msg){try{S=await api('/api/control?'+q);fill();if(msg)toast(msg);await poll()}catch(e){toast("Couldn't reach the plant station",1)}}
+async function loadRecipes(){try{R=await api('/api/recipes');renderPlant()}catch(e){}}
+const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 function cal(v,msg){ctl('cal='+v,msg)}
 function saveBroker(){const v=$('#mqttIn').value.trim();if(v.length<7){toast('Enter the broker address',1);return}ctl('mqtt_host='+encodeURIComponent(v),'Broker saved')}
 
 /* ---------- home ---------- */
 const TONE={Comfy:'ok',Hot:'warn',Cold:'warn','Dry air':'warn',Humid:'info',Bright:'sun',Dim:'mute',Dark:'mute',Dry:'mute',Drizzle:'info',Raining:'info',Thirsty:'bad',Happy:'ok',Soaked:'info'};
 function tile(i,label,val,unit,st){const t=TONE[st]||'mute';return '<div class=tile><div class=tt><div class="ico t-'+t+'">'+ic(i,18)+'</div><span class="pill t-'+t+'">'+st+'</span></div><div class=lbl>'+label+'</div><div class=val>'+val+'<small>'+unit+'</small></div></div>'}
-function detail(){const lim=S?S.soil_low:30;switch(D.health){
- case 'Needs water':return 'Soil moisture is '+D.soil_moisture+'%, under your '+lim+'% limit. Time for a drink.';
- case 'Too hot':return "It's "+D.temp_c+'°C. '+(S&&S.mist!='off'?'The mist will help cool the leaves.':'Turn on the mist rule to help cool it.');
- case 'Too cold':return "It's "+D.temp_c+'°C. Move it somewhere a little warmer.';
- case 'Air too dry':return 'Air humidity is '+D.humidity+'%. A short mist will help the leaves.';
- default:return 'Soil, air and temperature all look good.'}}
+function mistNote(){const b=D.mist_block;
+ return D.mist?'The mist is running now.':b=='night'?'Mist is paused for the night.':b=='limit'?"Today's mist limit is used up.":b=='recipe'?'This recipe never mists.':b=='off'?'Turn on the mist rule to help.':D.cooling?'Cooling mist runs in short pulses.':'The mist will help.'}
+function detail(){const p=D.recipe_name+(D.stage_count>1?' · '+D.stage:'');switch(D.health){
+ case 'Needs water':return 'Soil moisture is '+D.soil_moisture+'%, under '+D.t_soil[0]+'% for '+p+'. Time for a drink.';
+ case 'Too hot':return "It's "+D.temp_c+'°C, above '+D.t_temp[1]+'°C for '+p+'. '+mistNote();
+ case 'Too cold':return "It's "+D.temp_c+'°C, under '+D.t_temp[0]+'°C for '+p+'. Move it somewhere a little warmer.';
+ case 'Air too dry':return 'Air humidity is '+D.humidity+'%, under '+D.t_hum[0]+'% for '+p+'. '+mistNote();
+ default:return 'Soil, air and temperature are all in range for '+p+'.'}}
+const lightHrs=()=>{const lh=D.t_light,st=S?S.led_start:6;return lh<=0?'Off this stage':lh>=24?'All day':hr(st)+'–'+((st+lh)%24==0?'midnight':hr(st+lh))};
 function render(){
  const s=D.soil_moisture,l=D.health_level;
  $('#hero').className='card hero l'+l;$('#headline').textContent=D.health;$('#detail').textContent=detail();
@@ -341,17 +390,25 @@ function render(){
   tile('hum','Air humidity',D.humidity==null?'--':D.humidity,'%',D.humidity_status)+
   tile('sun','Sunlight',D.light,'%',D.light_status)+
   tile('rain','Rain',D.rain_pct,'%',D.rain_status);
+ const ev=$('#evhint'),evOk=D.event&&D.event_age_s>=0&&D.event_age_s<172800&&lsGet('evseen')!=D.event;
+ ev.hidden=!evOk;if(evOk)$('#evT').textContent=D.event;
  if(S){
-  let ms,mr=D.mist_last_s<0?'Not yet':D.mist_last_s==0?'Now':ago(D.mist_last_s);
-  if(D.mist)ms='Spraying now · '+D.mist_left_s+' s left';
-  else if(S.mist=='off')ms='Automatic mist is off';
+  let ms;const b=D.mist_block;
+  if(D.mist)ms=(D.mist_why=='cool'?'Cooling pulse':D.mist_why=='humidity'?'Raising humidity':'Spraying')+' · '+D.mist_left_s+' s left';
+  else if(b=='off')ms='Automatic mist is off';
+  else if(b=='recipe')ms='Off for the '+D.recipe_name+' recipe';
+  else if(b=='night')ms='Paused for the night';
+  else if(b=='limit')ms="Today's limit of "+S.mist_day_m+' min is used';
+  else if(D.cooling)ms='Cooling · next pulse in '+D.cool_wait_s+' s';
   else if(D.mist_rest_s>0)ms='Resting · can spray again in '+Math.ceil(D.mist_rest_s/60)+' min';
-  else ms='Sprays at '+S.mist_temp+'°C or warmer'+(S.mist_hum?' or below '+S.mist_hum+'% humidity':'');
-  let ls=D.led?(D.led_mode=='on'?'On · switched on by you':'On · sunlight is low'):(S.led=='off'?'Grow light rule is off':'Turns on below '+S.led_light+'% sunlight');
-  const hrs=(S.led_from==0&&S.led_to>=24)?'Any time':hr(S.led_from)+'–'+(S.led_to>=24?'midnight':hr(S.led_to));
+  else ms='Cools above '+D.t_temp[1]+'°C · sprays below '+D.t_hum[0]+'% humidity';
+  const mt=Math.round(D.mist_today_s/60);
+  let ls=D.led?(D.led_mode=='on'?'On · switched on by you':'On · sunlight is low'):(S.led=='off'?'Grow light rule is off':D.t_light<=0?'Stays off in this stage':'Turns on below '+S.led_light+'% sunlight');
+  const sc=D.score<0?'Learning':D.score+'% in range';
   $('#activity').innerHTML=
-   '<div class=row><div class="ico t-info">'+ic('fog',19)+'</div><div class=tx><b>Mist</b><span>'+ms+'</span></div><div class=rt>Last<br>'+mr+'</div></div>'+
-   '<div class=row><div class="ico t-vio">'+ic('bulb',19)+'</div><div class=tx><b>Grow light</b><span>'+ls+'</span></div><div class=rt>'+hrs+'</div></div>'+
+   '<div class=row><div class="ico t-ok">'+ic('sprout',19)+'</div><div class=tx><b>'+D.recipe_name+(D.stage_count>1?' · '+D.stage:'')+'</b><span>'+(D.day?'Day '+D.day:'Waiting for the clock')+' · '+sc+'</span></div><div class=rt>'+waterTxt()+'</div></div>'+
+   '<div class=row><div class="ico t-info">'+ic('fog',19)+'</div><div class=tx><b>Mist</b><span>'+ms+'</span></div><div class=rt>Today<br>'+(D.mist_today_s<60?D.mist_today_s+' s':mt+' min')+'</div></div>'+
+   '<div class=row><div class="ico t-vio">'+ic('bulb',19)+'</div><div class=tx><b>Grow light</b><span>'+ls+'</span></div><div class=rt>'+lightHrs()+'</div></div>'+
    '<div class=row><div class="ico t-'+(D.mqtt?'ok':'mute')+'">'+ic('chip',19)+'</div><div class=tx><b>Home Assistant</b><span>'+(D.mqtt?'Connected and sharing readings':'Not connected')+'</span></div></div>';}
  $('#foot').textContent='Updated '+tAt(Date.now(),1)+' · Wi-Fi '+sig(D.rssi).toLowerCase();
  /* settings live values */
@@ -362,15 +419,76 @@ function render(){
  $('#ipV').textContent=D.ip;
  const mc=$('#mqttChip');mc.className='pill t-'+(D.mqtt?'ok':'bad');mc.textContent=D.mqtt?'Connected':'Offline';
  $('#fwV').textContent='v'+D.version;$('#upV').textContent=upt(D.uptime_s);$('#idV').textContent=D.id;
+ /* rules live values */
+ $('#rTHi').textContent=D.t_temp[1]+' °C';$('#rHLo').textContent=D.t_hum[0]+'%';$('#rHHi').textContent=D.t_hum[1]+'%';
+ $('#rLH').textContent=D.t_light+' h';$('#rLTo').textContent=D.t_light>0&&D.t_light<24?'(until '+lightHrs().split('–')[1]+')':'';
+ $('#rMistNote').textContent=(D.mist_block=='recipe'?'The '+D.recipe_name+' recipe keeps the mist off. ':'')+'Limits come from your recipe ('+D.recipe_name+(D.stage_count>1?' · '+D.stage:'')+') on the Plant tab. Mist started by hand always stops after 10 minutes.';
+ renderPlant();
 }
+function waterTxt(){const w=D.water_in_h;return w==0?'Water<br>now':w>0?'Water in<br>'+(w<48?w+' h':Math.round(w/24)+' days'):w==-2?'Water<br>not soon':''}
+
+/* ---------- plant ---------- */
+function renderPlant(){if(!D||!R)return;const r=R.find(x=>x.id==D.recipe)||R[0],st=r.stages,n=st.length,i=D.stage_idx;
+ let tl='';
+ if(n>1){const known=st.filter(s=>s.days).map(s=>s.days),avg=known.length?known.reduce((a,b)=>a+b)/known.length:7;
+  const w=st.map(s=>s.days||avg);
+  tl='<div class=tl>'+st.map((s,j)=>{const f=j<i?'done':'';let fill='';
+   if(j==i)fill='<i style="width:'+(s.days&&D.stage_day?Math.min(100,(D.stage_day-1)/s.days*100+3):100).toFixed(0)+'%"></i>';
+   return '<div class="'+f+'" style="flex:'+w[j]+'">'+fill+'</div>'}).join('')+'</div>'+
+   '<div class=tln>'+st.map((s,j)=>'<span class="'+(j==i?'on':'')+'" style="flex:'+w[j]+'">'+s.name+'</span>').join('')+'</div>'}
+ const cur=st[Math.min(i,n-1)];
+ let note;
+ if(!D.clock)note='Waiting for the internet clock to start counting days.';
+ else if(D.ramp<100)note='Soil, air and temperature ease into '+cur.name+' targets over 2 days · '+D.ramp+'% there. Light changed straight away.';
+ else if(i+1<n&&cur.days)note=st[i+1].name+' starts in about '+Math.max(0,cur.days-D.stage_day+1)+' days.';
+ else if(i+1<n)note='Tap '+(i==0?'"I see sprouts"':'"Next stage"')+' when it is ready for '+st[i+1].name+'.';
+ else note=n>1?'Final stage. Harvest and enjoy.':r.desc;
+ const sprout=i==0&&/Germ|Blackout/.test(cur.name);
+ $('#pHero').innerHTML='<div class=rule-h><div class="ico t-ok">'+ic(r.icon,22)+'</div><div class=tx><b style="font-size:17px">'+r.name+'</b><span>'+
+  (n==1?'One stage · same targets every day':cur.name+(cur.days&&D.stage_day?' · day '+D.stage_day+' of '+cur.days:''))+'</span></div>'+(D.day?'<span class="pill t-ok">'+ic('cal',13)+'Day '+D.day+'</span>':'')+'</div>'+
+  tl+'<div class=pnote>'+note+'</div><div class=btns>'+
+  (i+1<n?'<button class="btn solid" id=pNext>'+(sprout?ic('sprout',16)+'I see sprouts':'Next stage')+'</button>':'<button class="btn ghost" id=pPrev'+(i?'':' hidden')+'>Previous stage</button>')+
+  '<button class="btn ghost" id=pPlant>'+ic('cal',16)+'Planted today</button></div>'+
+  (i>0&&i+1<n?'<div style="text-align:center;margin-top:8px"><button class="btn sm ghost" id=pPrev>Previous stage</button></div>':'');
+ const nx=$('#pNext'),pv=$('#pPrev');
+ if(nx)nx.onclick=()=>ctl('stage_next=1','Moved to '+st[i+1].name).then(loadRecipes);
+ if(pv)pv.onclick=()=>confirm('Go back to '+st[Math.max(0,i-1)].name+'?')&&ctl('stage_prev=1','Back to '+st[Math.max(0,i-1)].name);
+ $('#pPlant').onclick=()=>confirm('Start '+r.name+' from day 1 today?')&&ctl('planted=1','Day 1 starts today');
+ /* stats */
+ const w=D.water_in_h,sc=D.score;
+ $('#pStats').innerHTML='<div class=tile><div class=tt><div class="ico t-ok">'+ic('leaf',18)+'</div></div><div class=lbl>In range, last 24 h</div><div class=val>'+(sc<0?'--':sc)+'<small>'+(sc<0?'learning':'%')+'</small></div></div>'+
+  '<div class=tile><div class=tt><div class="ico t-'+(w==0?'bad':'info')+'">'+ic('drop',18)+'</div></div><div class=lbl>Water</div><div class=val>'+
+  (w==0?'Now':w>0?(w<48?w+'<small>h</small>':Math.round(w/24)+'<small>days</small>'):w==-2?'<small style="margin:0">Not soon</small>':'<small style="margin:0">Learning</small>')+'</div></div>';
+ /* targets */
+ const bar=(lo,hi,a,b,v)=>{const x=q=>Math.max(0,Math.min(100,(q-a)/(b-a)*100));const ok=v!=null&&v>=lo&&v<=hi;
+  return '<div class=tbar><div class=bd style="left:'+x(lo)+'%;width:'+Math.max(2,x(hi)-x(lo))+'%"></div>'+(v==null?'':'<div class=dt style="left:'+x(v)+'%;background:var(--'+(ok?'ok':'warn')+')"></div>')+'</div>'};
+ const row=(name,unit,v,t,a,b)=>'<div class=trow><div class=trh><b>'+name+'</b><span>'+t[0]+'–'+t[1]+unit+' · now '+(v==null?'--':v+unit)+'</span></div>'+bar(t[0],t[1],a,b,v)+'</div>';
+ const lh=D.t_light,ls=S?S.led_start:6;
+ let lb='<div class=tbar>';
+ if(lh>0){const s=ls/24*100,e=(ls+lh)/24*100;lb+='<div class=bd style="left:'+s+'%;width:'+Math.min(100-s,e-s)+'%"></div>'+(e>100?'<div class=bd style="left:0;width:'+(e-100)+'%"></div>':'')}
+ lb+='</div>';
+ $('#pTargets').innerHTML=row('Soil moisture','%',D.soil_moisture,D.t_soil,0,100)+row('Air humidity','%',D.humidity,D.t_hum,0,100)+
+  row('Temperature',' °C',D.temp_c,D.t_temp,0,45)+
+  '<div class=trow><div class=trh><b>Grow light</b><span>'+(lh>0?lh+' h a day · '+lightHrs():'Off in this stage')+'</span></div>'+lb+'</div>';
+ /* recipe list */
+ $('#pList').innerHTML=R.map(x=>'<button class="rc'+(x.id==D.recipe?' on':'')+'" data-r="'+x.id+'"><div class="ico t-'+(x.id==D.recipe?'ok':'mute')+'">'+ic(x.icon,19)+'</div><div><b>'+x.name+'</b><span>'+x.desc+'</span><span>'+
+  (x.stages.length>1?x.stages.length+' stages':'1 stage')+(x.mist?'':' · no mist')+'</span></div></button>').join('');
+ const cu=R.find(x=>x.id=='custom'),c=$('#pCustom');c.hidden=D.recipe!='custom';
+ if(cu){const s=cu.stages[0],m={c_soil_lo:s.soil[0],c_soil_hi:s.soil[1],c_hum_lo:s.hum[0],c_hum_hi:s.hum[1],c_temp_lo:s.temp[0],c_temp_hi:s.temp[1],c_light:s.light};
+  c.querySelectorAll('[data-c]').forEach(el=>{if(el!==document.activeElement)el.value=m[el.dataset.c]})}
+}
+$('#pList').addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(!b||!R)return;const id=b.dataset.r,x=R.find(r=>r.id==id);
+ if(id==D.recipe){if(id=='custom')$('#pCustom').scrollIntoView({behavior:'smooth'});return}
+ if(confirm('Switch to '+x.name+'? Day 1 starts today.'))ctl('recipe='+id,x.name+' recipe on').then(loadRecipes)});
+$('#evX').addEventListener('click',()=>{if(D)lsSet('evseen',D.event);$('#evhint').hidden=true});
 
 /* ---------- rules ---------- */
 const SW=[['grow','Grow (red + blue)','conic-gradient(#ff3d3d 0 25%,#3d6bff 0 50%,#ff3d3d 0 75%,#3d6bff 0)'],['#ffb066','Warm'],['#fff1d0','Daylight'],['#9fd0ff','Cool'],['#b06bff','Violet'],['#3dff8a','Green']];
 function buildRules(){
  $('#sws').innerHTML=SW.map(w=>'<button class=swb data-c="'+w[0]+'" title="'+w[1]+'" style="background:'+(w[2]||w[0])+'"></button>').join('')+
   '<label class=swb id=swCustom title="Pick any colour" style="background:conic-gradient(#f44,#fd3,#4e6,#3cf,#76f,#f4c,#f44)"><input type=color id=colIn aria-label="Custom colour"></label>';
- $('#selFrom').innerHTML=Array.from({length:24},(_,h)=>'<option value='+h+'>'+hr(h)+'</option>').join('');
- $('#selTo').innerHTML=Array.from({length:24},(_,i)=>'<option value='+(i+1)+'>'+(i==23?'midnight':hr(i+1))+'</option>').join('');
+ const hrs=Array.from({length:24},(_,h)=>'<option value='+h+'>'+hr(h)+'</option>').join('');
+ $('#selFrom').innerHTML=hrs;$('#selNF').innerHTML=hrs;$('#selNT').innerHTML=hrs;
  $('#sws').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b)return;const c=b.dataset.c;
   if(c=='grow')ctl('led_effect=grow','Grow colours on');else ctl('led_effect=solid&led_color='+encodeURIComponent(c),'Colour saved')});
  $('#colIn').addEventListener('change',e=>ctl('led_effect=solid&led_color='+encodeURIComponent(e.target.value),'Colour saved'));
@@ -394,6 +512,8 @@ function fill(){if(!S)return;
  const c2=$('#calRainChip'),rc=!(S.rain_dry==4095&&S.rain_wet==0);c2.className='pill t-'+(rc?'ok':'warn');c2.textContent=rc?'Calibrated':'Not calibrated';
 }
 document.addEventListener('change',e=>{const el=e.target;
+ if(el.dataset.c){const v=parseInt(el.value);if(isNaN(v)||v<+el.min||v>+el.max){toast('Use '+el.min+' to '+el.max,1);renderPlant();return}
+  ctl(el.dataset.c+'='+v,'Custom recipe saved').then(loadRecipes);return}
  if(el.dataset.sw){const on=el.checked,k=el.dataset.sw;ctl(k+'='+(on?'auto':'off'),(k=='mist'?'Mist rule ':'Grow light rule ')+(on?'on':'off'));return}
  const k=el.dataset.k;if(!k)return;
  if(el.type=='number'){const v=parseFloat(el.value);if(isNaN(v)||v<+el.min||v>+el.max){toast('Use '+el.min+' to '+el.max,1);fill();return}}
@@ -406,12 +526,12 @@ function drawHist(){if(!H)return;const rows=H.rows.slice(-range),n=rows.length;
  $('#histSub').textContent=n?'Showing '+n+' readings, one every 5 minutes. Touch a graph to look back.':'A reading is saved every 5 minutes.';
  if(n<2)return;
  const step=H.interval_s*1000,end=Date.now()-H.age_s*1000,T=i=>end-(n-1-i)*step;
- const on=k=>S&&S[k]!='off';
+ const on=k=>S&&S[k]!='off',tg=k=>D&&D[k]?D[k]:null;
  const defs=[
-  {k:'t',name:'Temperature',unit:'°C',dec:1,c:'warn',v:rows.map(r=>r[5]&4?r[0]/10:null),thr:on('mist')?S.mist_temp:null,tl:'Mist'},
-  {k:'h',name:'Air humidity',unit:'%',dec:0,c:'info',min:0,max:100,v:rows.map(r=>r[5]&8?r[1]:null),thr:on('mist')&&S.mist_hum?S.mist_hum:null,tl:'Mist'},
+  {k:'t',name:'Temperature',unit:'°C',dec:1,c:'warn',v:rows.map(r=>r[5]&4?r[0]/10:null),band:tg('t_temp')},
+  {k:'h',name:'Air humidity',unit:'%',dec:0,c:'info',min:0,max:100,v:rows.map(r=>r[5]&8?r[1]:null),band:tg('t_hum')},
   {k:'l',name:'Sunlight',unit:'%',dec:0,c:'sun',min:0,max:100,v:rows.map(r=>r[2]),thr:on('led')?S.led_light:null,tl:'Light on'},
-  {k:'s',name:'Soil moisture',unit:'%',dec:0,c:'ok',min:0,max:100,v:rows.map(r=>r[3]),thr:S?S.soil_low:null,tl:'Dry'}];
+  {k:'s',name:'Soil moisture',unit:'%',dec:0,c:'ok',min:0,max:100,v:rows.map(r=>r[3]),band:tg('t_soil')}];
  let h='';
  defs.forEach(d=>{const vv=d.v.filter(x=>x!=null);if(!vv.length)return;d.lo=Math.min(...vv);d.hi=Math.max(...vv);d.cur=vv[vv.length-1];
   d.sub='Low '+d.lo.toFixed(d.dec)+d.unit+' · High '+d.hi.toFixed(d.dec)+d.unit;
@@ -428,13 +548,15 @@ function drawHist(){if(!H)return;const rows=H.rows.slice(-range),n=rows.length;
 function xlab(n,T,y){const idx=[0,Math.round((n-1)/3),Math.round(2*(n-1)/3),n-1],a=['start','middle','middle','end'],m=Math.abs(T(n-1)-T(0))<3*3600e3;
  return idx.map((i,j)=>'<text x="'+(n<2?0:i*320/(n-1)).toFixed(1)+'" y="'+y+'" text-anchor="'+a[j]+'">'+tAt(T(i),m)+'</text>').join('')}
 function chart(d,n,T){const W=320,Ht=134,top=12,bot=22;let lo=d.min,hi=d.max;
- if(lo==null){lo=d.lo;hi=d.hi;if(d.thr!=null){lo=Math.min(lo,d.thr);hi=Math.max(hi,d.thr)}const p=Math.max(1,(hi-lo)*.25);lo=Math.floor(lo-p);hi=Math.ceil(hi+p)}
+ if(lo==null){lo=d.lo;hi=d.hi;if(d.thr!=null){lo=Math.min(lo,d.thr);hi=Math.max(hi,d.thr)}if(d.band){lo=Math.min(lo,d.band[0]);hi=Math.max(hi,d.band[1])}const p=Math.max(1,(hi-lo)*.25);lo=Math.floor(lo-p);hi=Math.ceil(hi+p)}
  const X=i=>i*W/(n-1),Y=v=>top+(Ht-top-bot)*(1-(v-lo)/((hi-lo)||1));d.X=X;d.Y=Y;
  let line='',area='',seg=[];const base=Ht-bot;
  const fl=()=>{if(seg.length){const p=seg.map((q,j)=>(j?'L':'M')+q[0].toFixed(1)+' '+q[1].toFixed(1)).join('');line+=p;
   area+=p+'L'+seg[seg.length-1][0].toFixed(1)+' '+base+'L'+seg[0][0].toFixed(1)+' '+base+'Z'}seg=[]};
  d.v.forEach((v,i)=>{if(v==null)fl();else seg.push([X(i),Y(v)])});fl();
- let g='';[lo,(lo+hi)/2,hi].forEach(v=>{const y=Y(v).toFixed(1);g+='<line x1=0 x2=320 y1='+y+' y2='+y+' style="stroke:var(--line)"/><text x=320 y='+(y-3)+' text-anchor=end>'+(Math.round(v*10)/10)+'</text>'});
+ let g='';
+ if(d.band){const y1=Y(Math.min(hi,d.band[1])),y2=Y(Math.max(lo,d.band[0]));g+='<rect x=0 width=320 y='+y1.toFixed(1)+' height='+Math.max(0,y2-y1).toFixed(1)+' rx=4 style="fill:var(--ok);opacity:.1"/><text x=2 y='+(y1+11).toFixed(1)+' style="fill:var(--ok)">Target '+d.band[0]+'–'+d.band[1]+d.unit+'</text>'}
+ [lo,(lo+hi)/2,hi].forEach(v=>{const y=Y(v).toFixed(1);g+='<line x1=0 x2=320 y1='+y+' y2='+y+' style="stroke:var(--line)"/><text x=320 y='+(y-3)+' text-anchor=end>'+(Math.round(v*10)/10)+'</text>'});
  if(d.thr!=null&&d.thr>=lo&&d.thr<=hi){const y=Y(d.thr).toFixed(1);g+='<line x1=0 x2=320 y1='+y+' y2='+y+' stroke-dasharray="4 4" style="stroke:var(--'+d.c+');opacity:.7"/><text x=2 y='+(y-4)+' style="fill:var(--'+d.c+')">'+d.tl+' '+d.thr+d.unit+'</text>'}
  let li=-1;d.v.forEach((v,i)=>{if(v!=null)li=i});
  return '<svg class=chart id=sv_'+d.k+' viewBox="0 0 320 '+Ht+'"><defs><linearGradient id=g_'+d.k+' x1=0 y1=0 x2=0 y2=1><stop offset=0 style="stop-color:var(--'+d.c+');stop-opacity:.32"/><stop offset=1 style="stop-color:var(--'+d.c+');stop-opacity:0"/></linearGradient></defs>'+
@@ -452,14 +574,14 @@ $('#rangeSeg').addEventListener('click',e=>{const b=e.target.closest('button');i
 
 /* ---------- navigation ---------- */
 function go(t){tab=t;$$('.page').forEach(p=>p.hidden=p.id!=t);$$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t==t));
- history.replaceState(null,'','#'+t);window.scrollTo(0,0);if(t=='history')loadHist()}
+ history.replaceState(null,'','#'+t);window.scrollTo(0,0);if(t=='history')loadHist();if(t=='plant')loadRecipes()}
 $$('.tab').forEach(b=>b.addEventListener('click',()=>go(b.dataset.t)));
 $('#qMist').addEventListener('click',()=>D&&(D.mist?ctl('mist_stop=1','Mist stopped'):ctl('mist_burst=1','Misting for '+(S?S.mist_on_s:20)+' s')));
 $('#qLight').addEventListener('click',()=>D&&(D.led_mode=='on'?ctl('led=auto','Grow light back on auto'):ctl('led=on','Grow light on')));
 if(matchMedia('(display-mode: standalone)').matches||navigator.standalone){$('#installSec').hidden=true;$('#installCard').hidden=true}
 
 icons();buildRules();
-const h0=location.hash.slice(1);if(['rules','history','settings'].includes(h0))go(h0);
-ctl('');setInterval(poll,2000);setInterval(()=>{if(tab=='history')loadHist()},60000);
+const h0=location.hash.slice(1);if(['plant','rules','history','settings'].includes(h0))go(h0);
+ctl('');loadRecipes();setInterval(poll,2000);setInterval(()=>{if(tab=='history')loadHist()},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
 </script></body></html>)APP";
