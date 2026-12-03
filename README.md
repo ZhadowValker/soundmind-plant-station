@@ -344,36 +344,29 @@ python tools/make_icon.py          # tools/icon.png + src/icon_png.h
 
 The plant station is also an **MCP server** ([Model Context Protocol](https://modelcontextprotocol.io)). Claude, or any other MCP client on your home network, can read the stats, write new recipes and adjust the automation. For example: *"Make a recipe for cherry tomatoes and start it"* or *"Why did the mist run so much today?"*
 
-* **Address:** `http://plantstation.local/mcp`, or `http://<IP>/mcp`. The app shows it under **Settings → AI assistant (MCP)**.
-* **Token:** the plant station makes its own random MCP token. In the app, open **Settings → AI assistant (MCP) → Get token** and log in as `admin` with your update password. The page shows the token, ready-to-copy setup commands, and a **New token** button (the old token stops working). The token is sent as `Authorization: Bearer <token>`; your admin password also works.
-* It works on your home network only. The board doesn't need a cloud account.
+### Your MCP link
+In the app, open **Settings → AI assistant (MCP) → Get MCP link** and log in as `admin` with your update password. You get one private link with the token inside:
+
+```
+http://plantstation.local/mcp/<token>
+```
+
+The page has **Copy** buttons, ready-made commands, the same link with the IP address (if `plantstation.local` doesn't resolve on your computer), and **New link**, which makes a new token so the old link stops working. Treat the link like a password.
+
+The link works on your home network. The board doesn't need a cloud account.
 
 ### Connect Claude Code
-**Easiest:** this repository includes a `.mcp.json`, so Claude Code picks up the plant station when you open a session in this folder (in the terminal, or in the Claude desktop app's Code tab). It reads the password from an environment variable, so no secret is stored in the repository:
-1. Set the variable once (PowerShell). The token page has this command with your token already filled in: `setx PLANT_TOKEN "<token>"`. If `plantstation.local` doesn't resolve, also run `setx PLANT_MCP_URL "http://<IP>/mcp"`.
-2. Restart the Claude app or your terminal so it sees the variable.
-3. Open a Claude Code session in this folder and approve the **plantstation** MCP server when asked.
-
-**Or add it by hand** with the CLI:
+Paste the link into one command:
 ```bash
-claude mcp add --transport http plantstation http://plantstation.local/mcp --header "Authorization: Bearer YOUR_TOKEN"
+claude mcp add --transport http plantstation http://plantstation.local/mcp/<token>
 ```
+**Or, with the Claude desktop app's Code tab:** this repository includes a `.mcp.json`. Run `setx PLANT_MCP_URL "<your MCP link>"` once (the link page has this command ready), restart the Claude app, open a Code session in this folder and approve **plantstation**.
 
-### Connect Claude Desktop
-Claude Desktop starts local MCP servers as programs, so use the `mcp-remote` bridge (needs [Node.js](https://nodejs.org)). In *Settings → Developer → Edit config*:
-```json
-{
-  "mcpServers": {
-    "plantstation": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "http://plantstation.local/mcp", "--allow-http",
-               "--header", "Authorization:Bearer ${PLANT_TOKEN}"],
-      "env": { "PLANT_TOKEN": "YOUR_TOKEN" }
-    }
-  }
-}
-```
-If `plantstation.local` doesn't resolve on your PC, use the IP address instead.
+### Claude on the web, phone and Claude Desktop chats
+Those connect to custom connectors from Anthropic's servers over the internet, so they need a **public HTTPS** link. Your plant station is only on your home network. A public link needs a relay or tunnel, which isn't built in yet.
+
+### Other MCP clients
+Any client that speaks MCP Streamable HTTP can use the link, or `http://plantstation.local/mcp` with the header `Authorization: Bearer <token>` (the token is shown on the link page; your admin password also works).
 
 ### Tools
 
@@ -410,7 +403,7 @@ Your own recipes show up in the app with a **Yours** label, and you can delete t
 Recipes sent by an AI are checked before they're saved (soil and humidity 0–100 %, temperature 0–50 °C, light 0–24 h, low ≤ high), and a wrong value is rejected with a reason rather than changed silently. You can still set anything in the app; the daily limit and the night pause are settings there.
 
 ### Test it without an AI
-The full check (47 tests: token page, auth, protocol, every tool, the limits, saving a recipe through a restart). It needs `secrets.ini` with your admin password. It briefly switches to the Desert recipe, which never mists, and then restores your recipe and modes:
+The full check (46 tests, plus `persist-check` and `new-token` phases: link page, MCP link, auth, protocol, every tool, the limits, saving a recipe through a restart). It needs `secrets.ini` with your admin password. It briefly switches to the Desert recipe, which never mists, and then restores your recipe and modes:
 ```bash
 python tools/mcp_test.py http://plantstation.local secrets.ini
 python tools/mcp_test.py http://plantstation.local secrets.ini persist-check   # after a restart
@@ -433,7 +426,8 @@ curl -s http://plantstation.local/mcp -H "Authorization: Bearer YOUR_TOKEN" -H "
 | `POST /api/recipe` | Add or replace one of your own recipes (JSON body, same shape as `/api/recipes`) |
 | `GET /api/recipe_delete?id=…` | Delete one of your own recipes |
 | `POST /mcp` | MCP server (JSON-RPC), see [AI assistant (MCP)](#ai-assistant-mcp). Needs the MCP token (or the admin password) |
-| `GET /mcp-token` | Page with the MCP token and setup commands; `POST` makes a new token. Needs the admin login |
+| `POST /mcp/<token>` | Same MCP server, with the token in the link instead of a header |
+| `GET /mcp-token` | Page with the MCP link, token and setup commands; `POST` makes a new token. Needs the admin login |
 | `GET /api/control?key=value` | Change a setting, returns all settings. Keys: `mist`, `mist_burst`, `mist_stop`, `mist_on_s`, `mist_gap_s`, `cool_on_s`, `cool_gap_s`, `mist_day_m`, `night`, `night_from`, `night_to`, `relay_inv`, `led`, `led_light`, `led_effect`, `led_color`, `led_bright`, `led_start`, `mqtt_host`, `cal` (`soil_dry`, `soil_wet`, `soil_reset`, `rain_dry`, `rain_wet`, `rain_reset`). Recipes: `recipe=<id>`, `planted=1`, `stage_next=1`, `stage_prev=1`, `c_soil_lo`, `c_soil_hi`, `c_hum_lo`, `c_hum_hi`, `c_temp_lo`, `c_temp_hi`, `c_light` |
 | `GET /api/restart`, `GET /api/wifi_reset` | Need the admin login |
 | `GET/POST /update` | Firmware upload page, needs the admin login |

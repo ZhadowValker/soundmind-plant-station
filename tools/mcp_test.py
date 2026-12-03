@@ -56,9 +56,17 @@ if PHASE == "new-token":
         try:
             with urllib.request.urlopen(req, timeout=10) as r: return r.status
         except urllib.error.HTTPError as e: return e.code
-    check("New token makes a different token", old != new)
+    def link(tok):
+        req = urllib.request.Request(BASE + "/mcp/" + tok, data=b'{"jsonrpc":"2.0","id":1,"method":"ping"}',
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r: return r.status
+        except urllib.error.HTTPError as e: return e.code
+    check("New link makes a different token", old != new)
     check("old token rejected", ping(old) == 401)
+    check("old link rejected", link(old) == 404)
     check("new token accepted", ping(new) == 200)
+    check("new link accepted", link(new) == 200)
     print(f"\n{sum(results)}/{len(results)} passed")
     sys.exit(0 if all(results) else 1)
 
@@ -94,6 +102,17 @@ def rpc_tok(tok):
         with urllib.request.urlopen(req, timeout=10) as r: return r.status
     except urllib.error.HTTPError as e: return e.code
 check("generated token works", rpc_tok(TOKEN) == 200)
+def link_call(path, method="POST", body=None):
+    req = urllib.request.Request(BASE + path, method=method, headers={"Content-Type": "application/json"},
+                                 data=json.dumps(body or {"jsonrpc": "2.0", "id": 5, "method": "tools/list"}).encode() if method == "POST" else None)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r: return r.status, json.loads(r.read().decode() or "null")
+    except urllib.error.HTTPError as e: return e.code, None
+code, r = link_call("/mcp/" + TOKEN)
+check("MCP link works with no header", code == 200 and len(r["result"]["tools"]) == 12, str(code))
+code, _ = link_call("/mcp/" + TOKEN + "/"); check("MCP link with trailing slash", code == 200, str(code))
+code, _ = link_call("/mcp/abcdefghjkmnpqrstuvwxyz2"); check("wrong MCP link -> 404", code == 404, str(code))
+code, _ = link_call("/mcp/" + TOKEN, method="GET"); check("GET on MCP link -> 405", code == 405, str(code))
 code, _ = rpc("ping", auth=None);     check("no token -> 401", code == 401, str(code))
 code, _ = rpc("ping", auth="wrong");  check("wrong token -> 401", code == 401, str(code))
 code, r = rpc("ping", auth="basic");  check("basic auth works", code == 200 and r.get("result") == {}, str(code))

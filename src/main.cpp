@@ -50,7 +50,7 @@
 #define RAIN_WET_PCT 30   // at/above = rain YES
 
 // ---- identity / network ----
-#define FW_VERSION        "2.4.1"
+#define FW_VERSION        "2.4.2"
 #define HOSTNAME          "plantstation"
 #define AP_NAME           "SoundMind-Setup"
 #define MQTT_BASE         "soundmind/plantstation"
@@ -1513,6 +1513,10 @@ void setupWeb() {
   mcpLoadToken();
   server.on("/mcp", HTTP_ANY, handleMcp);
   server.on("/mcp-token", HTTP_ANY, handleMcpTokenPage);
+  server.onNotFound([]() {
+    if (handleMcpLink()) return;               // /mcp/<token>
+    server.send(404, "text/plain", "Not found");
+  });
   server.on("/icon.png", HTTP_GET, []() {
     server.sendHeader("Cache-Control", "max-age=604800");
     server.send_P(200, "image/png", (const char *)ICON_PNG, sizeof ICON_PNG);

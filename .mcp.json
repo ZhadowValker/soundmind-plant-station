@@ -4,7 +4,7 @@
       "type": "http",
       "url": "${PLANT_MCP_URL:-http://plantstation.local/mcp}",
       "headers": {
-        "Authorization": "Bearer ${PLANT_TOKEN}"
+        "Authorization": "Bearer ${PLANT_TOKEN:-none}"
       }
     }
   }

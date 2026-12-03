@@ -356,16 +356,24 @@ void handleMcpTokenPage() {
          "pre{font:12px/1.5 ui-monospace,Consolas,monospace;text-align:left;white-space:pre-wrap;word-break:break-all;"
          "background:#8881;border-radius:10px;padding:10px;margin:6px 0 4px}.s{font-size:13px;text-align:left;margin:16px 0 0}"
          "button.g{background:#8882;color:inherit}</style>");
-  p += F("<h1>MCP token</h1><p>Your AI assistant sends this token to use the plant station. Keep it private.</p>");
-  p += "<div class=t id=tok>" + String(mcpToken) + "</div>";
-  p += F("<button onclick=\"cp('tok')\">Copy token</button>");
-  p += F("<p class=s><b>For the project's .mcp.json</b> (PowerShell, then restart the Claude app):</p>");
-  p += "<pre id=c1>setx PLANT_TOKEN \"" + String(mcpToken) + "\"</pre><button class=g onclick=\"cp('c1')\">Copy</button>";
-  p += F("<p class=s><b>Claude Code command line:</b></p>");
-  p += "<pre id=c2>claude mcp add --transport http plantstation http://" + ip + "/mcp --header \"Authorization: Bearer " +
-       String(mcpToken) + "\"</pre><button class=g onclick=\"cp('c2')\">Copy</button>";
-  p += F("<form method=POST action=/mcp-token onsubmit=\"return confirm('Make a new token? Assistants using the old one stop working.')\">"
-         "<button class=g style=\"margin-top:22px\">New token</button></form>"
+  String link = "http://" HOSTNAME ".local/mcp/" + String(mcpToken);
+  String linkIp = "http://" + ip + "/mcp/" + String(mcpToken);
+  p += F("<h1>MCP link</h1><p>Add this link to your AI assistant to connect it to the plant station. "
+         "The token is inside the link, so keep it private.</p>");
+  p += "<div class=t id=lnk>" + link + "</div>";
+  p += F("<button onclick=\"cp('lnk')\">Copy link</button>");
+  p += "<p class=s>If <code>" HOSTNAME ".local</code> doesn't work on your computer, use the IP address:</p>"
+       "<pre id=lip>" + linkIp + "</pre><button class=g onclick=\"cp('lip')\">Copy</button>";
+  p += F("<p class=s><b>Claude Code</b> (command line):</p>");
+  p += "<pre id=c2>claude mcp add --transport http plantstation " + link + "</pre><button class=g onclick=\"cp('c2')\">Copy</button>";
+  p += F("<p class=s><b>Claude Code in this project's folder</b> (PowerShell, then restart the Claude app):</p>");
+  p += "<pre id=c1>setx PLANT_MCP_URL \"" + link + "\"</pre><button class=g onclick=\"cp('c1')\">Copy</button>";
+  p += F("<p class=s>Works on your home Wi-Fi. Claude on the web and on phones needs a public link "
+         "(see the README, \"Public link\").</p>");
+  p += "<p class=s>Token on its own, for an <code>Authorization: Bearer</code> header:</p><pre id=tok>" + String(mcpToken) +
+       "</pre><button class=g onclick=\"cp('tok')\">Copy</button>";
+  p += F("<form method=POST action=/mcp-token onsubmit=\"return confirm('Make a new link? Assistants using the old one stop working.')\">"
+         "<button class=g style=\"margin-top:22px\">New link</button></form>"
          "<p><a href=/#settings style=\"color:#2f9e6b\">Back to the app</a></p></div>"
          "<script>function cp(id){const t=document.getElementById(id).textContent;"
          "const d=()=>{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();"
@@ -376,7 +384,24 @@ void handleMcpTokenPage() {
   server.send(200, "text/html; charset=utf-8", p);
 }
 
-void handleMcp() {
+void handleMcpCore(bool linkOK);
+void handleMcp() { handleMcpCore(false); }
+
+// /mcp/<token>: the token is in the link, so the assistant needs no header. Wrong token = 404.
+bool handleMcpLink() {
+  String u = server.uri();
+  if (!u.startsWith("/mcp/")) return false;
+  String tok = u.substring(5);
+  if (tok.endsWith("/")) tok.remove(tok.length() - 1);
+  if (tok.length() < 16 || tok != mcpToken) {
+    server.send(404, "application/json", "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"Unknown MCP link. Get the current one in the app: Settings, AI assistant (MCP).\"}}");
+    return true;
+  }
+  handleMcpCore(true);
+  return true;
+}
+
+void handleMcpCore(bool linkOK) {
   server.sendHeader("Access-Control-Allow-Origin", "*");
   if (server.method() == HTTP_OPTIONS) {
     server.sendHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
@@ -389,7 +414,7 @@ void handleMcp() {
     server.send(405, "text/plain", "Use POST with JSON-RPC (MCP Streamable HTTP)");
     return;
   }
-  if (!mcpAuthOK()) {
+  if (!linkOK && !mcpAuthOK()) {
     server.sendHeader("WWW-Authenticate", "Bearer realm=\"plantstation\"");
     server.send(401, "application/json",
       "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"Send Authorization: Bearer <MCP token>. Get the token in the app: Settings, AI assistant (MCP), Get token.\"}}");

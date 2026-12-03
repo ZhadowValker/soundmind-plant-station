@@ -296,8 +296,8 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
 <div class=card>
  <div class=srow><div class="ico t-vio" data-i="chip:18"></div><div class=k>MCP server<small>Lets Claude or another AI assistant read stats, add recipes and change rules. Home Wi-Fi only.</small></div></div>
  <div class=srow><div class=k>Address</div><div class=v id=mcpUrl>--</div></div>
- <div class=srow><div class=k>Token<small>Made by the plant station. Open the token page (admin login) to copy it, with ready-made setup commands.</small></div></div>
- <div class=btns><a class="btn solid" href=/mcp-token><span data-i="shield:16"></span>Get token</a><a class="btn ghost" href="https://github.com/ZhadowValker/soundmind-plant-station#ai-assistant-mcp" target=_blank rel=noopener>Setup guide</a></div>
+ <div class=srow><div class=k>MCP link<small>One private link with the token inside. Add it to Claude to connect. Opens after the admin login.</small></div></div>
+ <div class=btns><a class="btn solid" href=/mcp-token><span data-i="link:16"></span>Get MCP link</a><a class="btn ghost" href="https://github.com/ZhadowValker/soundmind-plant-station#ai-assistant-mcp" target=_blank rel=noopener>Setup guide</a></div>
 </div>
 
 <div class=sec id=installSec>Install the app</div>

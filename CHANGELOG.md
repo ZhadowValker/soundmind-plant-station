@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.4.2 - one-link MCP setup
+- **MCP link with the token inside:** `http://plantstation.local/mcp/<token>`. Settings → AI assistant
+  (MCP) → **Get MCP link** (admin login) shows it with Copy buttons and ready-made commands; add it
+  to Claude Code with one command, no header needed. **New link** replaces the token.
+- `.mcp.json` now only needs `PLANT_MCP_URL` set to your link.
+
 ## v2.4.1 - smart cooling
 - **Smart cooling:** every 10 minutes of cooling pulses is checked. If the temperature didn't drop
   by at least 0.5 °C, mist can't cool this room (air already humid, or the room is warmer than the
