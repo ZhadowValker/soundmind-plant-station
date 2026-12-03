@@ -6,8 +6,8 @@
 
 **An ESP32 plant monitor with its own phone app. It mists your plant when it gets hot and turns on a grow light when it gets dark.**
 
-[![Build firmware](https://github.com/OWNER/REPO/actions/workflows/build.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/build.yml)
-[![Latest release](https://img.shields.io/github/v/release/OWNER/REPO?label=firmware)](https://github.com/OWNER/REPO/releases/latest)
+[![Build firmware](https://github.com/ZhadowValker/soundmind-plant-station/actions/workflows/build.yml/badge.svg)](https://github.com/ZhadowValker/soundmind-plant-station/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/ZhadowValker/soundmind-plant-station?label=firmware)](https://github.com/ZhadowValker/soundmind-plant-station/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/ESP32-PlatformIO%20%7C%20Arduino-blue)
 
@@ -109,7 +109,7 @@
 
 ## Install the firmware (no coding)
 
-Download the latest files from **[Releases](https://github.com/OWNER/REPO/releases/latest)**:
+Download the latest files from **[Releases](https://github.com/ZhadowValker/soundmind-plant-station/releases/latest)**:
 
 | File | Use it for |
 |---|---|
@@ -197,8 +197,8 @@ Your settings (rules, calibration, Wi-Fi, MQTT broker) are kept through updates.
 1. Install **[VS Code](https://code.visualstudio.com/)** and the **PlatformIO IDE** extension, or just the CLI: `pip install platformio`.
 2. Clone the repository:
    ```bash
-   git clone https://github.com/OWNER/REPO.git
-   cd REPO
+   git clone https://github.com/ZhadowValker/soundmind-plant-station.git
+   cd soundmind-plant-station
    ```
 3. Set your own update password:
    ```bash
