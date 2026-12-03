@@ -186,7 +186,7 @@ def data():
         "t_soil": tg["soil"], "t_hum": tg["hum"], "t_temp": tg["temp"], "t_light": tg["light"],
         "score": score, "water_in_h": water, "event": plant["event"], "event_age_s": int(now - plant["event_at"]),
         "clock": True, "manual": ",".join(manual), "manual_any": bool(manual),
-        "cool_paused": False, "cool_paused_min": 0, "pass_default": False, "heap": 180000, "https": True,
+        "cool_paused": False, "cool_paused_min": 0, "pass_default": False, "heap": 180000, "heap_block": 110000, "https": True,
         "rssi": -48, "ip": "192.168.1.50", "mqtt": True, "uptime_s": int(now - state["started"]) + 86400,
     }
 

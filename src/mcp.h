@@ -378,8 +378,18 @@ void handleMcpTokenPage() {
   p += "<pre id=c2>claude mcp add --transport http plantstation " + link + "</pre><button class=g onclick=\"cp('c2')\">Copy</button>";
   p += F("<p class=s><b>Claude Code in this project's folder</b> (PowerShell, then restart the Claude app):</p>");
   p += "<pre id=c1>setx PLANT_MCP_URL \"" + link + "\"</pre><button class=g onclick=\"cp('c1')\">Copy</button>";
-  p += F("<p class=s>Works on your home Wi-Fi. Claude on the web and on phones needs a public link "
-         "(see the README, \"Public link\").</p>");
+  String slink = "https://" HOSTNAME ".local/mcp/" + String(mcpToken);
+  p += F("<p class=s><b>Secure link (HTTPS)</b>, the same key, encrypted:</p>");
+  p += "<pre id=sl>" + slink + "</pre><button class=g onclick=\"cp('sl')\">Copy</button>";
+  p += F("<p class=s>MCP clients only accept it after you trust the station once: download "
+         "<a href=/ca.pem download=plantstation-ca.pem style=\"color:#2f9e6b\">plantstation-ca.pem</a>, then:</p>");
+  p += F("<p class=s><b>Claude Code</b> (PowerShell, then restart the Claude app):</p>"
+         "<pre id=c3>setx NODE_EXTRA_CA_CERTS \"$env:USERPROFILE\\Downloads\\plantstation-ca.pem\"</pre>"
+         "<button class=g onclick=\"cp('c3')\">Copy</button>");
+  p += "<pre id=c4>claude mcp add --transport http plantstation " + slink + "</pre><button class=g onclick=\"cp('c4')\">Copy</button>";
+  p += F("<p class=s><b>Claude Desktop bridge:</b> add the file as a third argument, or set "
+         "<code>PLANT_MCP_CA</code> to it. See the README.</p>");
+  p += F("<p class=s>Everything stays on your home Wi-Fi. Claude on the web and phones can't reach the station.</p>");
   p += "<p class=s>Token on its own, for an <code>Authorization: Bearer</code> header:</p><pre id=tok>" + String(mcpToken) +
        "</pre><button class=g onclick=\"cp('tok')\">Copy</button>";
   p += F("<p class=s><b>Choose your own key</b> (easy to remember, e.g. green-leaf-42). Assistants using the old link stop working.</p>");

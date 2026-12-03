@@ -53,7 +53,7 @@
 #define RAIN_WET_PCT 30   // at/above = rain YES
 
 // ---- identity / network ----
-#define FW_VERSION        "2.5.0"
+#define FW_VERSION        "2.5.1"
 #define HOSTNAME          "plantstation"
 #define AP_NAME           "SoundMind-Setup"
 #define MQTT_BASE         "soundmind/plantstation"
@@ -739,6 +739,7 @@ void automationTick() {
       want = now - mistStart < mistLenMs;
       if (mistWhy == MW_HUM && humFull()) want = false;   // humidity reached the recipe's max
       if (mistWhy == MW_MANUAL) want = false;              // switched from On back to Auto
+      if ((mistWhy == MW_COOL || mistWhy == MW_HUM) && *mistBlock()) want = false;   // night, limit or no-mist recipe: stop now
     } else if (!*mistBlock()) {
       if (coolActive && !coolPaused() && !humFull() && coolWaitS() == 0) {
         want = true; why = MW_COOL; len = (uint32_t)cfg.coolOnSec * 1000UL;
@@ -982,7 +983,7 @@ size_t buildJson(char *b, size_t n) {
     "\"day\":%d,\"stage_day\":%d,\"stage_days\":%u,\"ramp\":%d,"
     "\"t_soil\":[%.0f,%.0f],\"t_hum\":[%.0f,%.0f],\"t_temp\":[%.0f,%.0f],\"t_light\":%d,"
     "\"score\":%d,\"water_in_h\":%d,\"event\":\"%s\",\"event_age_s\":%ld,\"clock\":%s,"
-    "\"manual\":\"%s\",\"manual_any\":%s,\"cool_paused\":%s,\"cool_paused_min\":%ld,\"pass_default\":%s,\"heap\":%u,\"https\":%s,"
+    "\"manual\":\"%s\",\"manual_any\":%s,\"cool_paused\":%s,\"cool_paused_min\":%ld,\"pass_default\":%s,\"heap\":%u,\"heap_block\":%u,\"https\":%s,"
     "\"rssi\":%d,\"ip\":\"%s\",\"mqtt\":%s,\"uptime_s\":%lu}",
     devId, t, tempStatus(), h, humStatus(),
     lightPct, lightStatus(),
@@ -996,7 +997,8 @@ size_t buildJson(char *b, size_t n) {
     tgt.soilLo, tgt.soilHi, tgt.humLo, tgt.humHi, tgt.tLo, tgt.tHi, tgt.lightH,
     score, waterInH, eventMsg, evAge, ep ? "true" : "false",
     manualStr(), anyManual() ? "true" : "false", coolPaused() ? "true" : "false", coolPausedMin(),
-    passIsDefault() ? "true" : "false", (unsigned)ESP.getFreeHeap(), httpsOnFlag ? "true" : "false",
+    passIsDefault() ? "true" : "false", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap(),
+    httpsOnFlag ? "true" : "false",
     on ? WiFi.RSSI() : 0, on ? WiFi.localIP().toString().c_str() : "",
     mqtt.connected() ? "true" : "false", (unsigned long)(millis() / 1000));
 }
@@ -1554,6 +1556,26 @@ void setupWeb() {
   mcpLoadToken();
   server.on("/mcp", HTTP_ANY, handleMcp);
   server.on("/mcp-token", HTTP_ANY, handleMcpTokenPage);
+  // The station's CA certificate: install it once to trust https://plantstation.local (public, no secret)
+  auto sendCa = [](bool pem) {
+    server.sendHeader("Content-Disposition", pem ? "attachment; filename=\"plantstation-ca.pem\""
+                                                 : "attachment; filename=\"plantstation-ca.crt\"");
+    server.sendHeader("Cache-Control", "no-store");
+    if (pem) { server.send(200, "application/x-pem-file", caCert); return; }
+    std::vector<uint8_t> der;
+    if (!caDer(der)) { server.send(503, "text/plain", "HTTPS isn't ready yet"); return; }
+    server.send_P(200, "application/x-x509-ca-cert", (const char *)der.data(), der.size());
+  };
+  server.on("/ca.crt", HTTP_GET, [sendCa]() { sendCa(false); });
+  server.on("/ca.pem", HTTP_GET, [sendCa]() { sendCa(true); });
+  server.on("/api/tls", HTTP_GET, []() {
+    JsonDocument d;
+    d["https"] = httpsOnFlag; d["fingerprint_sha256"] = caFingerprint;
+    d["ca"] = "/ca.crt"; d["ca_pem"] = "/ca.pem"; d["cert_valid_to"] = tlsValidTo;
+    if (*httpsErr) d["error"] = httpsErr;
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    server.send(200, "application/json", jsonStr(d));
+  });
   server.onNotFound([]() {
     if (handleMcpLink()) return;               // /mcp/<token>
     server.send(404, "text/plain", "Not found");
@@ -1846,9 +1868,10 @@ void loop() {
   if (now - lastRead >= 2000) {
     lastRead = now;
     readAll();
+    httpsIdleClose();     // free memory held by idle secure connections
   }
   static uint32_t lastRecipe = 0;
-  if (now - lastRecipe >= 60000 || lastRecipe == 0) { lastRecipe = now ? now : 1; recipeTick(); }
+  if (now - lastRecipe >= 60000 || lastRecipe == 0) { lastRecipe = now ? now : 1; recipeTick(); httpsMaintain(); }
   automationTick();
   histTick();
   if (now - lastLog >= 2000) {

@@ -297,9 +297,18 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
 <div class=sec id=secSec>Security</div>
 <div class=card id=httpsCard hidden>
  <div class=rule-h><div class="ico t-ok" data-i="shield:20"></div><b>Secure address (HTTPS)</b><span class=pill id=httpsChip></span></div>
- <p style="font-size:13px;color:var(--sub);margin:8px 0 0">The plant station encrypts the app with its own certificate, made on the board. No internet needed. The first time on each phone the browser warns about it: tap <b>Advanced</b>, then <b>Continue</b>.</p>
+ <p style="font-size:13px;color:var(--sub);margin:8px 0 0">The plant station encrypts the app with its own certificate authority, made on the board. No internet needed. <b>Trust this station</b> once per device and the browser warning goes away; MCP clients need it too.</p>
  <div class=code id=httpsUrl></div>
- <div class=btns><a class="btn solid" id=httpsGo href=#>Open secure app</a><button class="btn ghost" onclick="toast('Use https:// for the app. Home Assistant and MCP keep using http://')">Why both?</button></div>
+ <div class=btns><a class="btn solid" href=/ca.crt download=plantstation-ca.crt><span data-i="shield:16"></span>Trust this station</a><a class="btn ghost" id=httpsGo href=#>Open secure app</a></div>
+ <details style="margin-top:12px;font-size:13px;color:var(--sub)"><summary style="cursor:pointer;color:var(--ink);font-weight:650">How to install it</summary>
+ <ol class=steps style="margin-top:8px">
+ <li><b>Windows:</b>&nbsp;open the file → Install Certificate → Current User → "Trusted Root Certification Authorities"</li>
+ <li><b>Android:</b>&nbsp;Settings → Security → Encryption → Install a certificate → CA certificate</li>
+ <li><b>iPhone:</b>&nbsp;open the file in Safari → Settings → Profile Downloaded → Install, then General → About → Certificate Trust Settings → turn it on</li>
+ <li><b>Mac:</b>&nbsp;open it in Keychain Access → System → double-click → Trust → Always Trust</li>
+ </ol>
+ <p style="margin:10px 0 0">It can only vouch for plantstation.local and home-network addresses. Check the fingerprint matches:</p>
+ <div class=code id=caFp style="font-size:11px">--</div></details>
 </div>
 <div class=card id=secCard>
  <div class=rule-h><div class="ico t-ok" data-i="shield:20"></div><b>Admin password</b><span class=pill id=pwChip></span></div>
@@ -639,7 +648,8 @@ $('#rangeSeg').addEventListener('click',e=>{const b=e.target.closest('button');i
 
 /* ---------- navigation ---------- */
 function go(t){tab=t;$$('.page').forEach(p=>p.hidden=p.id!=t);$$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t==t));
- history.replaceState(null,'','#'+t);window.scrollTo(0,0);if(t=='history')loadHist();if(t=='plant')loadRecipes()}
+ history.replaceState(null,'','#'+t);window.scrollTo(0,0);if(t=='history')loadHist();if(t=='plant')loadRecipes();
+ if(t=='settings')api('/api/tls').then(j=>{$('#caFp').textContent=j.fingerprint_sha256||'not ready yet'}).catch(()=>{})}
 $$('.tab').forEach(b=>b.addEventListener('click',()=>go(b.dataset.t)));
 $('#qMist').addEventListener('click',()=>D&&(D.mist?ctl('mist_stop=1','Mist stopped'):ctl('mist_burst=1','Misting for '+(S?S.mist_on_s:20)+' s')));
 $('#qLight').addEventListener('click',()=>D&&(D.led_mode=='on'?ctl('led=auto','Grow light back on auto'):ctl('led=on','Grow light on')));

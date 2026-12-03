@@ -8,6 +8,10 @@ The MCP link comes from the app (Settings, AI assistant (MCP), Get MCP link). Gi
 the first argument or in the PLANT_MCP_URL environment variable:
 
     python mcp_bridge.py http://plantstation.local/mcp/<token>
+    python mcp_bridge.py https://plantstation.local/mcp/<token> C:\path\to\plantstation-ca.pem
+
+For https:// the station's CA certificate (/ca.pem on the station) is needed, as the second
+argument or in the PLANT_MCP_CA environment variable.
 
 Claude Desktop config (Settings > Developer > Edit Config), see README "Claude Desktop (chat)".
 """
@@ -18,8 +22,14 @@ import urllib.error
 import urllib.request
 
 URL = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get("PLANT_MCP_URL", "")).strip()
+# For an https:// link: the station's CA certificate (download /ca.pem from the station)
+CA = (sys.argv[2] if len(sys.argv) > 2 else os.environ.get("PLANT_MCP_CA", "")).strip()
 stdin = sys.stdin.buffer
 stdout = sys.stdout.buffer
+CTX = None
+if URL.startswith("https://"):
+    import ssl
+    CTX = ssl.create_default_context(cafile=CA) if CA else ssl.create_default_context()
 
 
 def log(msg):
@@ -55,15 +65,19 @@ def main():
         req = urllib.request.Request(URL, data=line.encode("utf-8"), method="POST", headers={
             "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
         try:
-            with urllib.request.urlopen(req, timeout=40) as r:
+            with urllib.request.urlopen(req, timeout=40, context=CTX) as r:
                 body = r.read().decode("utf-8", "replace").strip()
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace").strip()
             if not body:
                 error_for(msg, "The plant station answered HTTP %d." % e.code)
                 continue
-        except Exception as e:  # not reachable: off, other network, wrong address
-            error_for(msg, "Can't reach the plant station (%s). Is it on and on the same Wi-Fi?" % e)
+        except Exception as e:  # not reachable: off, other network, wrong address, or certificate not trusted
+            if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                error_for(msg, "The plant station's certificate isn't trusted. Download /ca.pem from the station "
+                               "and pass it as the second argument or set PLANT_MCP_CA to it.")
+            else:
+                error_for(msg, "Can't reach the plant station (%s). Is it on and on the same Wi-Fi?" % e)
             continue
         if not body:
             continue  # notification: nothing to send back

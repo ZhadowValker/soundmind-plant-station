@@ -169,12 +169,24 @@ The station gets the time from your phone each time you open the app, so it work
 | 10 s | Forget Wi-Fi and show the setup QR code again (or use Settings → **Forget Wi-Fi**) |
 
 ### Secure app (HTTPS)
-The station also serves the app at **`https://plantstation.local`** (or `https://<IP>`), encrypted with a certificate the board makes for itself. No internet and no outside certificate authority are involved.
+The station also serves everything at **`https://plantstation.local`** (or `https://<IP>`): the app, the API, the admin pages and MCP. No internet and no outside certificate authority are involved.
 
-* The first time on each phone or computer, the browser warns that it doesn't know the certificate. Tap **Advanced → Continue** (Chrome/Edge) or **Show details → visit this website** (Safari). After that it's encrypted.
-* The secure address is shown in Settings → Security → **Secure address**.
-* Plain `http://` stays on too, for Home Assistant, MCP clients and older devices.
-* Limits: up to 3 secure connections at once; the first request on a new connection takes about 2 s (the encryption handshake), later ones about 50 ms.
+**How it works:** on first start the board makes its own small **certificate authority (CA)** and keeps it in flash. That CA signs the station's HTTPS certificate (for `plantstation.local` and its IP), and the board renews it by itself before it expires. The CA is **name-constrained**: it may only vouch for `plantstation.local` and home-network addresses (10.x, 172.16-31.x, 192.168.x), so even a copied CA couldn't be used to fake other websites.
+
+**Trust the station once per device** (removes the browser warning; needed for MCP clients):
+1. In the app: **Settings → Security → Secure address → Trust this station** downloads `plantstation-ca.crt` (also at `http://plantstation.local/ca.crt`, or `/ca.pem`).
+2. Check the fingerprint shown under **How to install it** matches.
+3. Install it:
+   * **Windows:** open the file → Install Certificate → Current User → "Trusted Root Certification Authorities".
+   * **Android:** Settings → Security → Encryption → Install a certificate → CA certificate.
+   * **iPhone / iPad:** open it in Safari → Settings → Profile Downloaded → Install, then General → About → Certificate Trust Settings → turn it on.
+   * **Mac:** Keychain Access → System → import → double-click → Trust → Always Trust.
+
+Without installing it, browsers show "Your connection is not private": you can still choose **Advanced → Proceed**.
+
+* Plain `http://` stays on too, for Home Assistant and older devices.
+* Up to 2 secure connections at once; idle ones close after 10 s, and the oldest is closed when a new client arrives. The first request on a new connection takes about 2 s (the encryption handshake), later ones about 50 ms.
+* If the board's IP changes, it makes a new HTTPS certificate with the same CA, so you don't need to trust it again.
 
 ---
 
@@ -372,6 +384,13 @@ The page has **Copy** buttons, ready-made commands and the same link with the IP
 
 The link works on your home network. The board doesn't need a cloud account.
 
+### MCP over HTTPS
+The same link also works encrypted: `https://plantstation.local/mcp/<key>`. MCP clients don't have a "Proceed anyway" button, so they need the station's CA first (download `/ca.pem`):
+* **Claude Code:** run `setx NODE_EXTRA_CA_CERTS "$env:USERPROFILE\Downloads\plantstation-ca.pem"` (PowerShell; on macOS/Linux `export NODE_EXTRA_CA_CERTS=~/Downloads/plantstation-ca.pem` in your shell profile), restart, then `claude mcp add --transport http plantstation https://plantstation.local/mcp/<key>`.
+* **Claude Desktop bridge:** add the CA file as a third item in `args` (after the link), or set `PLANT_MCP_CA` to its path.
+
+The MCP link page shows these commands ready to copy.
+
 ### Connect Claude Code
 Paste the link into one command:
 ```bash
@@ -460,6 +479,8 @@ curl -s http://plantstation.local/mcp -H "Authorization: Bearer YOUR_TOKEN" -H "
 | `GET /api/history` | `{interval_s, age_s, rows:[[temp×10, hum, light, soil, rain, flags], …]}`. Flags: 1 = mist, 2 = light, 4/8 = temp/hum valid |
 | `GET /api/recipes` | All recipes and their stages (JSON); `kind` is `builtin`, `custom` or `user` |
 | `POST /api/password` | Change the admin password: `{"old":"…","new":"…"}` (8 to 32 characters) |
+| `GET /ca.crt`, `GET /ca.pem` | The station's CA certificate, to trust its HTTPS (public; no secret) |
+| `GET /api/tls` | HTTPS status, CA fingerprint (SHA-256) and when the HTTPS certificate expires |
 | `GET /api/control?clock=<unix>,<tz>` | Set the clock and time zone (the app does this when it opens; `tz` is JavaScript's `getTimezoneOffset()`) |
 | `POST /api/recipe` | Add or replace one of your own recipes (JSON body, same shape as `/api/recipes`) |
 | `GET /api/recipe_delete?id=…` | Delete one of your own recipes |

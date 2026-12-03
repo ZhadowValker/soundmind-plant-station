@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.5.1 - HTTPS you can trust, MCP over HTTPS
+- **The station's own certificate authority:** made on the board once, name-constrained to
+  `plantstation.local` and home-network addresses. It signs the HTTPS certificate (about 2 years,
+  renewed by the board; a new IP gets a new certificate from the same CA).
+- **Trust this station:** download `/ca.crt` (Settings → Security) and install it once per device.
+  The browser warning goes away, and MCP clients can use `https://plantstation.local/mcp/<key>`
+  (Claude Code via `NODE_EXTRA_CA_CERTS`, the Claude Desktop bridge via a CA file argument or
+  `PLANT_MCP_CA`). The fingerprint is shown in the app and at `/api/tls`.
+- **Steadier HTTPS memory:** 2 secure connections at once, idle ones closed after 10 s, the oldest
+  closed for a newcomer. New `heap_block` (largest free block) in `/api/data`.
+- **Fix:** a cooling pulse or dry-air burst now stops immediately when mist becomes blocked
+  (a no-mist recipe like Desert, night pause, or daily limit) instead of finishing its run.
+
 ## v2.5.0 - standalone: your password, phone clock, HTTPS
 - **Your own admin password**, set in the app (Settings → Security) and saved on the board; no
   rebuild needed. A fresh board (password `soundmind`) shows "Choose your own password".
