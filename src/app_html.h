@@ -179,6 +179,8 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
  <div class=c><b id=soilv>--</b><small>soil moisture</small></div></div>
  <div><div class=eyebrow>Plant health</div><h1 id=headline>Connecting&hellip;</h1><p id=detail>Getting the latest readings.</p></div>
 </div>
+<div class="card hint" id=autohint hidden><div class="ico t-warn" data-i="alert:19"></div><div><b id=autoT>Not automatic</b><span id=autoS></span></div>
+<button class="btn sm solid" onclick="makeAuto()">Make automatic</button></div>
 <div class="card hint" id=evhint hidden><div class="ico t-ok" data-i="sprout:19"></div><div><b>Plant update</b><span id=evT></span></div>
 <button class="btn sm ghost" id=evX>OK</button></div>
 <div class="card hint" id=calhint hidden><div class="ico t-info" data-i="target:19"></div><div><b>Calibrate the soil sensor</b>Two taps make the moisture reading accurate.</div>
@@ -197,6 +199,8 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
 <section class=page id=plant hidden>
 <div class=ph>Plant</div><p class=psub>Pick a recipe. The station follows its targets and moves through the growth stages by itself.</p>
 <div class=card id=pHero></div>
+<div class="card hint" id=pAuto hidden><div class="ico t-warn" data-i="alert:19"></div><div><b id=pAutoT>Not automatic</b><span id=pAutoS></span></div>
+<button class="btn sm solid" onclick="makeAuto()">Make automatic</button></div>
 <div class=qa id=pStats></div>
 <div class=sec>Targets right now</div>
 <div class=card id=pTargets></div>
@@ -360,6 +364,7 @@ async function ctl(q,msg){try{S=await api('/api/control?'+q);fill();if(msg)toast
 async function loadRecipes(){try{R=await api('/api/recipes');renderPlant()}catch(e){}}
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 function cal(v,msg){ctl('cal='+v,msg)}
+function makeAuto(){ctl('mist=auto&led=auto','Mist and light are automatic')}
 function saveBroker(){const v=$('#mqttIn').value.trim();if(v.length<7){toast('Enter the broker address',1);return}ctl('mqtt_host='+encodeURIComponent(v),'Broker saved')}
 
 /* ---------- home ---------- */
@@ -390,6 +395,11 @@ function render(){
   tile('hum','Air humidity',D.humidity==null?'--':D.humidity,'%',D.humidity_status)+
   tile('sun','Sunlight',D.light,'%',D.light_status)+
   tile('rain','Rain',D.rain_pct,'%',D.rain_status);
+ /* recipe needs automatic outputs */
+ const man=D.manual||'',mm=man.includes('mist'),ml=man.includes('light');
+ const aT=mm&&ml?'Mist and grow light are not automatic':mm?(D.mist_mode=='off'?'Mist is switched off':'Mist is on by hand'):(D.led_mode=='off'?'Grow light is switched off':'Grow light is on by hand');
+ const aS=D.recipe_name+(mm&&ml?" can't keep its targets.":mm?" can't cool the plant or raise humidity.":" can't control the light hours.")+' Make it automatic again.';
+ [['#autohint','#autoT','#autoS'],['#pAuto','#pAutoT','#pAutoS']].forEach(([c,t,s])=>{$(c).hidden=!man;if(man){$(t).textContent=aT;$(s).textContent=aS}});
  const ev=$('#evhint'),evOk=D.event&&D.event_age_s>=0&&D.event_age_s<172800&&lsGet('evseen')!=D.event;
  ev.hidden=!evOk;if(evOk)$('#evT').textContent=D.event;
  if(S){
@@ -453,7 +463,7 @@ function renderPlant(){if(!D||!R)return;const r=R.find(x=>x.id==D.recipe)||R[0],
  const nx=$('#pNext'),pv=$('#pPrev');
  if(nx)nx.onclick=()=>ctl('stage_next=1','Moved to '+st[i+1].name).then(loadRecipes);
  if(pv)pv.onclick=()=>confirm('Go back to '+st[Math.max(0,i-1)].name+'?')&&ctl('stage_prev=1','Back to '+st[Math.max(0,i-1)].name);
- $('#pPlant').onclick=()=>confirm('Start '+r.name+' from day 1 today?')&&ctl('planted=1','Day 1 starts today');
+ $('#pPlant').onclick=()=>confirm('Start '+r.name+' from day 1 today? Mist and grow light go to automatic.')&&ctl('planted=1','Day 1 starts today · all automatic');
  /* stats */
  const w=D.water_in_h,sc=D.score;
  $('#pStats').innerHTML='<div class=tile><div class=tt><div class="ico t-ok">'+ic('leaf',18)+'</div></div><div class=lbl>In range, last 24 h</div><div class=val>'+(sc<0?'--':sc)+'<small>'+(sc<0?'learning':'%')+'</small></div></div>'+
@@ -479,7 +489,7 @@ function renderPlant(){if(!D||!R)return;const r=R.find(x=>x.id==D.recipe)||R[0],
 }
 $('#pList').addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(!b||!R)return;const id=b.dataset.r,x=R.find(r=>r.id==id);
  if(id==D.recipe){if(id=='custom')$('#pCustom').scrollIntoView({behavior:'smooth'});return}
- if(confirm('Switch to '+x.name+'? Day 1 starts today.'))ctl('recipe='+id,x.name+' recipe on').then(loadRecipes)});
+ if(confirm('Switch to '+x.name+'? Day 1 starts today, and mist and grow light go to automatic.'))ctl('recipe='+id,x.name+' recipe on · all automatic').then(loadRecipes)});
 $('#evX').addEventListener('click',()=>{if(D)lsSet('evseen',D.event);$('#evhint').hidden=true});
 
 /* ---------- rules ---------- */
@@ -514,7 +524,8 @@ function fill(){if(!S)return;
 document.addEventListener('change',e=>{const el=e.target;
  if(el.dataset.c){const v=parseInt(el.value);if(isNaN(v)||v<+el.min||v>+el.max){toast('Use '+el.min+' to '+el.max,1);renderPlant();return}
   ctl(el.dataset.c+'='+v,'Custom recipe saved').then(loadRecipes);return}
- if(el.dataset.sw){const on=el.checked,k=el.dataset.sw;ctl(k+'='+(on?'auto':'off'),(k=='mist'?'Mist rule ':'Grow light rule ')+(on?'on':'off'));return}
+ if(el.dataset.sw){const on=el.checked,k=el.dataset.sw,n=D?D.recipe_name:'The recipe';
+  ctl(k+'='+(on?'auto':'off'),on?(k=='mist'?'Mist':'Grow light')+' is automatic':(k=='mist'?'Mist off: '+n+" can't spray":'Light off: '+n+" can't add light"));return}
  const k=el.dataset.k;if(!k)return;
  if(el.type=='number'){const v=parseFloat(el.value);if(isNaN(v)||v<+el.min||v>+el.max){toast('Use '+el.min+' to '+el.max,1);fill();return}}
  const v=el.type=='checkbox'?(el.checked?1:0):el.value;ctl(k+'='+encodeURIComponent(v),'Saved')});

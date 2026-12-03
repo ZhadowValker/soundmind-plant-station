@@ -195,7 +195,8 @@ A recipe is a list of growth stages. Each stage has a target range for soil mois
 | Custom | One stage, your own numbers | | | | |
 
 How the stages work:
-1. Choosing a recipe or tapping **Planted today** starts day 1. The day count needs the internet clock, so it starts once the board is online.
+1. Choosing a recipe or tapping **Planted today** starts day 1 and puts the mist and grow light on **automatic**, so the recipe is in charge. The day count needs the internet clock, so it starts once the board is online.
+   * If you later switch the mist or light off (or on by hand), the app shows **"Mist is switched off · Make automatic"**, the OLED Plant slide says **"! Set mist to Auto"**, and Home Assistant's **Automation Off** sensor turns on. Hand-started mist goes back to automatic after its 10-minute limit.
 2. When a stage's days are up, the station moves to the next stage on its own and shows a message in the app, on the OLED and in Home Assistant.
 3. Seeds don't all sprout on schedule, so **I see sprouts** moves on early. **Previous stage** undoes a mistake.
 4. Soil, humidity and temperature targets ease into the new stage over 2 days. The light hours change at once, because new sprouts need light straight away.
@@ -325,7 +326,7 @@ python tools/make_icon.py          # tools/icon.png + src/icon_png.h
 1. Run an MQTT broker (e.g. the Mosquitto add-on) and set its IP in the app: **Settings → MQTT broker**.
 2. With the MQTT integration enabled, Home Assistant discovers **SoundMind Plant Station** by itself:
    * **Sensors:** Temperature, Air Humidity, Sunlight, Soil Moisture, Rain Level, Wi-Fi Signal, Plant Status, Plant Recipe, Plant Stage, Plant Day, Plant In Range, Water In
-   * **Binary sensors:** Rain, Mist Running, Grow Light
+   * **Binary sensors:** Rain, Mist Running, Grow Light, Automation Off (on when mist or light isn't automatic)
    * **Selects:** Mist Mode, Grow Light Mode (`auto` / `on` / `off`), Plant Recipe Select
 
 | Topic | Content |

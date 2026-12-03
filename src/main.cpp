@@ -48,7 +48,7 @@
 #define RAIN_WET_PCT 30   // at/above = rain YES
 
 // ---- identity / network ----
-#define FW_VERSION        "2.2.1"
+#define FW_VERSION        "2.3.0"
 #define HOSTNAME          "plantstation"
 #define AP_NAME           "SoundMind-Setup"
 #define MQTT_BASE         "soundmind/plantstation"
@@ -381,10 +381,13 @@ void setStage(int i, uint32_t start) {
   stageChanged();
 }
 
-// Start a recipe from day 1 (also used by "Planted today")
+// Start a recipe from day 1 (also used by "Planted today").
+// A recipe only works if it may drive the outputs, so mist and light go back to automatic.
 void plantNow(int idx) {
   rcpIdx = constrain(idx, 0, N_BUILTIN);
   stageIdx = 0;
+  cfg.mistMode = M_AUTO; cfg.ledMode = M_AUTO; mistBurst = false;
+  saveCfg();
   plantedAt = stageStart = nowEpoch();   // 0 until the clock syncs; filled in by recipeTick()
   const Stage &s = curStage();
   char b[80];
@@ -458,6 +461,15 @@ const char *mistBlock() {
 
 bool humFull() { return !isnan(hum) && hum >= tgt.humHi; }
 
+// The recipe can only do its job when the outputs are on automatic.
+// (A recipe that never mists doesn't need the mist rule.)
+bool mistManual() { return cfg.mistMode != M_AUTO && rcpMist(); }
+bool ledManual()  { return cfg.ledMode != M_AUTO; }
+bool anyManual()  { return mistManual() || ledManual(); }
+const char *manualStr() {
+  return mistManual() && ledManual() ? "mist,light" : mistManual() ? "mist" : ledManual() ? "light" : "";
+}
+
 bool mistResting() {   // rest after a humidity burst
   return mistEverRan && !mistOn && millis() - mistEnd < (uint32_t)cfg.mistGapSec * 1000UL;
 }
@@ -494,8 +506,8 @@ void automationTick() {
   } else if (cfg.mistMode == M_ON) {
     want = true; why = MW_MANUAL; len = MIST_MANUAL_MAX_MS;
     if (mistOn && now - mistStart >= MIST_MANUAL_MAX_MS) {
-      want = false; cfg.mistMode = M_OFF; saveCfg();
-      Serial.println("Mist: manual ON reached 10 min safety limit -> OFF");
+      want = false; cfg.mistMode = M_AUTO; saveCfg();   // the recipe takes over again
+      Serial.println("Mist: manual ON reached 10 min safety limit -> AUTO");
     }
   } else if (cfg.mistMode == M_AUTO) {
     if (mistOn) {
@@ -762,6 +774,7 @@ size_t buildJson(char *b, size_t n) {
     "\"day\":%d,\"stage_day\":%d,\"stage_days\":%u,\"ramp\":%d,"
     "\"t_soil\":[%.0f,%.0f],\"t_hum\":[%.0f,%.0f],\"t_temp\":[%.0f,%.0f],\"t_light\":%d,"
     "\"score\":%d,\"water_in_h\":%d,\"event\":\"%s\",\"event_age_s\":%ld,\"clock\":%s,"
+    "\"manual\":\"%s\",\"manual_any\":%s,"
     "\"rssi\":%d,\"ip\":\"%s\",\"mqtt\":%s,\"uptime_s\":%lu}",
     devId, t, tempStatus(), h, humStatus(),
     lightPct, lightStatus(),
@@ -774,6 +787,7 @@ size_t buildJson(char *b, size_t n) {
     dayNum(), sd, st.days, tgt.rampPct,
     tgt.soilLo, tgt.soilHi, tgt.humLo, tgt.humHi, tgt.tLo, tgt.tHi, tgt.lightH,
     score, waterInH, eventMsg, evAge, ep ? "true" : "false",
+    manualStr(), anyManual() ? "true" : "false",
     on ? WiFi.RSSI() : 0, on ? WiFi.localIP().toString().c_str() : "",
     mqtt.connected() ? "true" : "false", (unsigned long)(millis() / 1000));
 }
@@ -1000,7 +1014,10 @@ void drawPlant() {
   if (st.days && sd) drawBar(0, 28, 128, 7, (sd - 1) * 100 / st.days);
   else               oled.drawHLine(0, 31, 128);
 
-  if (stageIdx + 1 < stageCount()) {
+  if (anyManual()) {   // the recipe can't work like this: say so where "next stage" usually goes
+    strlcpy(b, mistManual() && ledManual() ? "! Set mist+light Auto" : mistManual() ? "! Set mist to Auto"
+                                                                                   : "! Set light to Auto", sizeof b);
+  } else if (stageIdx + 1 < stageCount()) {
     const Stage &nx = stageAt(stageIdx + 1);
     if (st.days && sd) snprintf(b, sizeof b, "Next: %s in %dd", nx.name, max(0, (int)st.days - sd + 1));
     else               snprintf(b, sizeof b, "Next: %s", nx.name);
@@ -1015,6 +1032,8 @@ void drawPlant() {
   oled.drawStr(128 - oled.getStrWidth(b), 56, b);
   drawDots(1);
 }
+
+void drawWarning();
 
 // Mist & light slide: what the outputs are doing and why
 void drawCare() {
@@ -1046,6 +1065,7 @@ void drawCare() {
 
   oled.drawStr(0, 51, ledLit ? "Light: ON" : "Light: off");
   oled.drawStr(128 - oled.getStrWidth(MODE_LABELS[cfg.ledMode]), 51, MODE_LABELS[cfg.ledMode]);
+  if (anyManual()) drawWarning();   // not on Auto: the recipe can't keep its targets
   drawDots(7);
 }
 
@@ -1204,6 +1224,7 @@ void publishAllDiscovery() {
   pubDiscovery("binary_sensor", "rain", "Rain",       "rain",          "",    "moisture", true);
   pubDiscovery("binary_sensor", "mist", "Mist Running", "mist",        "",    "running", true);
   pubDiscovery("binary_sensor", "led",  "Grow Light",   "led",         "",    "light", true);
+  pubDiscovery("binary_sensor", "manual", "Automation Off", "manual_any", "",  "problem", true);
   pubDiscovery("sensor", "recipe",   "Plant Recipe",  "recipe_name",   "",    "");
   pubDiscovery("sensor", "stage",    "Plant Stage",   "stage",         "",    "");
   pubDiscovery("sensor", "day",      "Plant Day",     "day",           "d",   "");

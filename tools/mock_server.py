@@ -98,6 +98,7 @@ def set_stage(i, start):
 
 def plant_now(rid):
     plant.update(recipe=rid, stage=0, planted=time.time(), stage_start=time.time())
+    cfg["mist"] = cfg["led"] = "auto"          # a recipe drives the outputs (same as plantNow())
     s = recipe()["stages"][0]
     plant["event"] = f"{recipe()['name']} started" + (f": {s['name']} for about {s['days']} days" if s["days"] else "")
     plant["event_at"] = time.time()
@@ -157,6 +158,7 @@ def data():
     water = 0 if soil < tg["soil"][0] else max(1, round((soil - tg["soil"][0]) / dry_rate))
     block = "off" if cfg["mist"] == "off" else "" if r["mist"] else "recipe"
     day = int((now - plant["planted"]) // 86400) + 1
+    manual = [n for n, on in (("mist", cfg["mist"] != "auto" and r["mist"]), ("light", cfg["led"] != "auto")) if on]
     return {
         "device": "SoundMind Plant Station", "version": "demo", "id": "DEMO01",
         "temp_c": round(t, 1), "temp_status": "Cold" if t < tg["temp"][0] else "Comfy" if t <= tg["temp"][1] else "Hot",
@@ -175,7 +177,7 @@ def data():
         "stage_days": cur["days"], "ramp": tg["ramp"],
         "t_soil": tg["soil"], "t_hum": tg["hum"], "t_temp": tg["temp"], "t_light": tg["light"],
         "score": score, "water_in_h": water, "event": plant["event"], "event_age_s": int(now - plant["event_at"]),
-        "clock": True,
+        "clock": True, "manual": ",".join(manual), "manual_any": bool(manual),
         "rssi": -48, "ip": "192.168.1.50", "mqtt": True, "uptime_s": int(now - state["started"]) + 86400,
     }
 

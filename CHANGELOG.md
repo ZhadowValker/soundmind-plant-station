@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.3.0 - recipes take charge
+- Choosing a recipe or tapping **Planted today** puts the mist and grow light on automatic.
+- When either is switched off or on by hand later, you're told and offered a one-tap fix:
+  a **Make automatic** card on Home and the Plant tab, a toast when you flip the switch,
+  "! Set mist to Auto" on the OLED Plant slide (plus a warning sign on the Mist & Light slide),
+  and a new Home Assistant **Automation Off** problem sensor. (Desert never mists, so its mist
+  rule doesn't count.)
+- Mist switched on by hand now returns to **automatic** after its 10-minute safety limit
+  (it used to switch off).
+- API/MQTT state: new `manual` ("mist", "light", "mist,light" or "") and `manual_any` fields.
+
 ## v2.2.1
 - Dry-air mist now rests **30 s** between bursts (was 5 min) and the rest is set in seconds
   (10 s to 60 min). API/MQTT key `mist_gap_s`; the old `mist_gap_m` still works.
