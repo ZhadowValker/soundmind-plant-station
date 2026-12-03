@@ -28,10 +28,11 @@
 8. [Build from source](#build-from-source)
 9. [Making changes to the code](#making-changes-to-the-code)
 10. [Home Assistant / MQTT](#home-assistant--mqtt)
-11. [HTTP API](#http-api)
-12. [Security](#security)
-13. [Troubleshooting](#troubleshooting)
-14. [Contributing and license](#contributing-and-license)
+11. [AI assistant (MCP)](#ai-assistant-mcp)
+12. [HTTP API](#http-api)
+13. [Security](#security)
+14. [Troubleshooting](#troubleshooting)
+15. [Contributing and license](#contributing-and-license)
 
 ---
 
@@ -267,6 +268,7 @@ Your settings (rules, calibration, Wi-Fi, MQTT broker) are kept through updates.
 ```
 src/main.cpp            firmware: sensors, rules, OLED, web server, MQTT, OTA
 src/app_html.h          the phone app (HTML + CSS + JS, served from flash)
+src/mcp.h               MCP server for AI assistants (tools, limits, JSON-RPC)
 src/icon_png.h          home-screen icon (generated)
 platformio.ini          board, pinned library versions, build settings
 secrets.example.ini     copy to secrets.ini for your OTA password (git-ignored)
@@ -337,13 +339,93 @@ python tools/make_icon.py          # tools/icon.png + src/icon_png.h
 
 ---
 
+## AI assistant (MCP)
+
+The plant station is also an **MCP server** ([Model Context Protocol](https://modelcontextprotocol.io)). Claude, or any other MCP client on your home network, can read the stats, write new recipes and adjust the automation. For example: *"Make a recipe for cherry tomatoes and start it"* or *"Why did the mist run so much today?"*
+
+* **Address:** `http://plantstation.local/mcp`, or `http://<IP>/mcp`. The app shows it under **Settings → AI assistant (MCP)**.
+* **Token:** your admin (update) password, sent as `Authorization: Bearer <password>`.
+* It works on your home network only. The board doesn't need a cloud account.
+
+### Connect Claude Code
+```bash
+claude mcp add --transport http plantstation http://plantstation.local/mcp --header "Authorization: Bearer YOUR_PASSWORD"
+```
+
+### Connect Claude Desktop
+Claude Desktop starts local MCP servers as programs, so use the `mcp-remote` bridge (needs [Node.js](https://nodejs.org)). In *Settings → Developer → Edit config*:
+```json
+{
+  "mcpServers": {
+    "plantstation": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://plantstation.local/mcp", "--allow-http",
+               "--header", "Authorization:Bearer ${PLANT_TOKEN}"],
+      "env": { "PLANT_TOKEN": "YOUR_PASSWORD" }
+    }
+  }
+}
+```
+If `plantstation.local` doesn't resolve on your PC, use the IP address instead.
+
+### Tools
+
+| Tool | What it does |
+|---|---|
+| `get_status` | Live readings, health, recipe, stage, today's targets, what the mist and light are doing and why |
+| `get_stats` | Min / max / average per sensor over 1–24 h, % of time in range, mist runs, light hours, water forecast |
+| `get_history` | Readings averaged into steps (5–120 min) over 1–24 h |
+| `list_recipes` | Every recipe and stage, and which one is active |
+| `save_recipe` | Create or replace one of your own recipes (1–4 stages). Saved on the board's flash; up to 17 of your own |
+| `delete_recipe` | Delete one of your own recipes |
+| `use_recipe` | Start a recipe at day 1 (mist and light go to automatic) |
+| `set_stage` | `next`, `previous` or `restart` |
+| `get_rules` / `set_rules` | Read or change cooling pulses, dry-air bursts, daily mist limit, night hours, grow-light settings |
+| `set_mode` | Mist or light: `auto` / `on` / `off` |
+| `mist_now` | One burst now |
+
+Your own recipes show up in the app with a **Yours** label, and you can delete them there too.
+
+### Safety limits
+
+**Always enforced by the firmware, whoever is in control:**
+1. Mist switched on by hand stops after **10 minutes** and goes back to automatic.
+2. Automatic mist stops at the recipe's **humidity maximum**; recipes with `mist: false` (Desert) never mist automatically.
+3. Every automatic run has a fixed length: cooling pulse up to 60 s, dry-air burst up to 600 s, always followed by a wait.
+4. The mist is off during firmware updates and at power-up.
+
+**Extra limits for AI assistants (MCP):**
+- daily mist limit 1–60 min (can't be removed),
+- night pause can't be switched off,
+- dry-air burst / "mist now" up to 60 s,
+- cooling pulse up to 15 s, at least 30 s apart.
+
+Recipes sent by an AI are checked before they're saved (soil and humidity 0–100 %, temperature 0–50 °C, light 0–24 h, low ≤ high), and a wrong value is rejected with a reason rather than changed silently. You can still set anything in the app; the daily limit and the night pause are settings there.
+
+### Test it without an AI
+The full check (41 tests: auth, protocol, every tool, the limits, saving a recipe through a restart). It briefly switches to the Desert recipe, which never mists, and then restores your recipe and modes:
+```bash
+python tools/mcp_test.py http://plantstation.local secrets.ini
+python tools/mcp_test.py http://plantstation.local secrets.ini persist-check   # after a restart
+```
+Or a single call:
+```bash
+curl -s http://plantstation.local/mcp -H "Authorization: Bearer YOUR_PASSWORD" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_stats","arguments":{"hours":6}}}'
+```
+
+---
+
 ## HTTP API
 
 | Endpoint | What it does |
 |---|---|
 | `GET /api/data` | Live readings + status (JSON) |
 | `GET /api/history` | `{interval_s, age_s, rows:[[temp×10, hum, light, soil, rain, flags], …]}`. Flags: 1 = mist, 2 = light, 4/8 = temp/hum valid |
-| `GET /api/recipes` | All recipes and their stages (JSON) |
+| `GET /api/recipes` | All recipes and their stages (JSON); `kind` is `builtin`, `custom` or `user` |
+| `POST /api/recipe` | Add or replace one of your own recipes (JSON body, same shape as `/api/recipes`) |
+| `GET /api/recipe_delete?id=…` | Delete one of your own recipes |
+| `POST /mcp` | MCP server (JSON-RPC), see [AI assistant (MCP)](#ai-assistant-mcp). Needs the admin password |
 | `GET /api/control?key=value` | Change a setting, returns all settings. Keys: `mist`, `mist_burst`, `mist_stop`, `mist_on_s`, `mist_gap_s`, `cool_on_s`, `cool_gap_s`, `mist_day_m`, `night`, `night_from`, `night_to`, `relay_inv`, `led`, `led_light`, `led_effect`, `led_color`, `led_bright`, `led_start`, `mqtt_host`, `cal` (`soil_dry`, `soil_wet`, `soil_reset`, `rain_dry`, `rain_wet`, `rain_reset`). Recipes: `recipe=<id>`, `planted=1`, `stage_next=1`, `stage_prev=1`, `c_soil_lo`, `c_soil_hi`, `c_hum_lo`, `c_hum_hi`, `c_temp_lo`, `c_temp_hi`, `c_light` |
 | `GET /api/restart`, `GET /api/wifi_reset` | Need the admin login |
 | `GET/POST /update` | Firmware upload page, needs the admin login |

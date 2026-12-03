@@ -24,6 +24,8 @@
 #include <Preferences.h>
 #include <time.h>
 #include <Adafruit_NeoPixel.h>
+#include <LittleFS.h>
+#include <ArduinoJson.h>
 #include "qrcode.h"   // ESP-IDF built-in QR generator
 
 // ---- pins ----
@@ -48,7 +50,7 @@
 #define RAIN_WET_PCT 30   // at/above = rain YES
 
 // ---- identity / network ----
-#define FW_VERSION        "2.3.0"
+#define FW_VERSION        "2.4.0"
 #define HOSTNAME          "plantstation"
 #define AP_NAME           "SoundMind-Setup"
 #define MQTT_BASE         "soundmind/plantstation"
@@ -155,10 +157,10 @@ struct Cfg {
 
 // ---------- plant recipes: target ranges per growth stage ----------
 // days = how long the stage lasts (0 = until you change it). Light = grow-light hours per day.
-struct Stage { const char *name; uint8_t days, soilLo, soilHi, humLo, humHi; int8_t tLo, tHi; uint8_t lightH; };
-struct Recipe { const char *id, *name, *icon, *desc; bool mist; uint8_t n; Stage st[4]; };
-// Keep in sync with tools/mock_server.py (RECIPES)
-const Recipe RECIPES[] = {
+struct BStage { const char *name; uint8_t days, soilLo, soilHi, humLo, humHi; int8_t tLo, tHi; uint8_t lightH; };
+struct BRecipe { const char *id, *name, *icon, *desc; bool mist; uint8_t n; BStage st[4]; };
+// Built-in recipes (read-only). Keep in sync with tools/mock_server.py (RECIPES)
+const BRecipe RECIPES[] = {
   {"general", "General", "leaf", "Most houseplants. A safe default.", true, 1,
     {{"Growing", 0, 30, 70, 30, 85, 18, 30, 12}}},
   {"coriander", "Coriander", "sprout", "Seed to harvest in about 6 weeks.", true, 4,
@@ -179,8 +181,19 @@ const Recipe RECIPES[] = {
      {"Harvest",  0, 55, 75, 50, 70, 18, 24, 16}}},
 };
 const int N_BUILTIN = sizeof(RECIPES) / sizeof(RECIPES[0]);
-Stage custom = {"Custom", 0, 40, 60, 40, 70, 18, 28, 12};   // editable from the app
-uint8_t  rcpIdx = 0;                  // 0..N_BUILTIN-1, N_BUILTIN = custom
+
+// All recipes in RAM: the built-ins, then "custom" (one stage, edited in the app), then
+// your own recipes (added from the app or over MCP, saved in /recipes.json on the flash).
+#define MAX_STAGES  4
+#define MAX_RECIPES 24
+enum { RK_BUILTIN, RK_CUSTOM, RK_USER };
+struct Stage  { char name[16]; uint8_t days, soilLo, soilHi, humLo, humHi; int8_t tLo, tHi; uint8_t lightH; };
+struct Recipe { char id[20], name[24], icon[10], desc[72]; bool mist; uint8_t n, kind; Stage st[MAX_STAGES]; };
+Recipe   rcps[MAX_RECIPES];
+int      nRcp = 0;
+#define  CUSTOM_IDX N_BUILTIN
+#define  CUST (rcps[CUSTOM_IDX].st[0])  // the custom recipe's single stage
+uint8_t  rcpIdx = 0;                  // index into rcps[]
 uint8_t  stageIdx = 0;
 uint32_t stageStart = 0, plantedAt = 0;   // unix time, 0 = not known yet (no clock)
 char     eventMsg[80] = "";
@@ -224,12 +237,40 @@ void readAll() {
 }
 
 // ---------- recipe helpers ----------
-bool isCustom()             { return rcpIdx >= N_BUILTIN; }
-const char* rcpId()         { return isCustom() ? "custom" : RECIPES[rcpIdx].id; }
-const char* rcpName()       { return isCustom() ? "Custom" : RECIPES[rcpIdx].name; }
-bool rcpMist()              { return isCustom() || RECIPES[rcpIdx].mist; }
-int  stageCount()           { return isCustom() ? 1 : RECIPES[rcpIdx].n; }
-const Stage &stageAt(int i) { return isCustom() ? custom : RECIPES[rcpIdx].st[constrain(i, 0, stageCount() - 1)]; }
+Recipe &curRcp()            { return rcps[rcpIdx < nRcp ? rcpIdx : 0]; }
+const char* rcpId()         { return curRcp().id; }
+const char* rcpName()       { return curRcp().name; }
+bool rcpMist()              { return curRcp().mist; }
+int  stageCount()           { return max(1, (int)curRcp().n); }
+const Stage &stageAt(int i) { return curRcp().st[constrain(i, 0, stageCount() - 1)]; }
+int findRecipe(const char *id) { for (int i = 0; i < nRcp; i++) if (!strcmp(rcps[i].id, id)) return i; return -1; }
+
+// Copy the built-ins and the custom recipe into rcps[] (your own recipes are added by loadUserRecipes())
+void initRecipes() {
+  nRcp = 0;
+  for (int r = 0; r < N_BUILTIN; r++) {
+    const BRecipe &B = RECIPES[r];
+    Recipe &R = rcps[nRcp++];
+    memset(&R, 0, sizeof R);
+    strlcpy(R.id, B.id, sizeof R.id); strlcpy(R.name, B.name, sizeof R.name);
+    strlcpy(R.icon, B.icon, sizeof R.icon); strlcpy(R.desc, B.desc, sizeof R.desc);
+    R.mist = B.mist; R.n = B.n; R.kind = RK_BUILTIN;
+    for (int i = 0; i < B.n; i++) {
+      const BStage &s = B.st[i]; Stage &t = R.st[i];
+      strlcpy(t.name, s.name, sizeof t.name);
+      t.days = s.days; t.soilLo = s.soilLo; t.soilHi = s.soilHi; t.humLo = s.humLo; t.humHi = s.humHi;
+      t.tLo = s.tLo; t.tHi = s.tHi; t.lightH = s.lightH;
+    }
+  }
+  Recipe &C = rcps[nRcp++];
+  memset(&C, 0, sizeof C);
+  strlcpy(C.id, "custom", sizeof C.id); strlcpy(C.name, "Custom", sizeof C.name);
+  strlcpy(C.icon, "cog", sizeof C.icon); strlcpy(C.desc, "Your own ranges for any plant.", sizeof C.desc);
+  C.mist = true; C.n = 1; C.kind = RK_CUSTOM;
+  Stage &s = C.st[0];
+  strlcpy(s.name, "Custom", sizeof s.name);
+  s.days = 0; s.soilLo = 40; s.soilHi = 60; s.humLo = 40; s.humHi = 70; s.tLo = 18; s.tHi = 28; s.lightH = 12;
+}
 const Stage &curStage()     { return stageAt(stageIdx); }
 
 // Unix time once NTP has synced, else 0
@@ -332,22 +373,159 @@ void saveCfg() {
 }
 
 // ---------- recipe state (saved in flash) ----------
+// ---------- your own recipes: /recipes.json on the flash (LittleFS) ----------
+bool fsOk = false;
+const char *ICONS[] = { "leaf", "sprout", "trees", "sun", "seed", "cog" };
+
+void recipeToJson(const Recipe &R, JsonObject o) {
+  o["id"] = R.id; o["name"] = R.name; o["icon"] = R.icon; o["desc"] = R.desc; o["mist"] = R.mist;
+  o["kind"] = R.kind == RK_BUILTIN ? "builtin" : R.kind == RK_CUSTOM ? "custom" : "user";
+  JsonArray sa = o["stages"].to<JsonArray>();
+  for (int i = 0; i < R.n; i++) {
+    const Stage &s = R.st[i];
+    JsonObject t = sa.add<JsonObject>();
+    t["name"] = s.name; t["days"] = s.days;
+    JsonArray a = t["soil"].to<JsonArray>(); a.add(s.soilLo); a.add(s.soilHi);
+    a = t["hum"].to<JsonArray>();  a.add(s.humLo); a.add(s.humHi);
+    a = t["temp"].to<JsonArray>(); a.add(s.tLo);   a.add(s.tHi);
+    t["light"] = s.lightH;
+  }
+}
+
+// Check a recipe sent by the app or an AI assistant. Returns "" when it's fine, else what's wrong.
+String recipeFromJson(JsonVariantConst v, Recipe &R) {
+  memset(&R, 0, sizeof R);
+  if (!v.is<JsonObjectConst>()) return "recipe must be a JSON object";
+  const char *id = v["id"] | "";
+  size_t L = strlen(id);
+  if (L < 2 || L > 19) return "id must be 2 to 19 characters";
+  for (size_t i = 0; i < L; i++)
+    if (!(islower(id[i]) || isdigit(id[i]) || id[i] == '-' || id[i] == '_')) return "id may only use a-z, 0-9, - and _";
+  for (int i = 0; i < N_BUILTIN; i++) if (!strcmp(id, RECIPES[i].id)) return String("'") + id + "' is a built-in recipe; pick another id";
+  if (!strcmp(id, "custom")) return "'custom' is reserved; pick another id";
+  const char *name = v["name"] | "";
+  if (!*name || strlen(name) >= sizeof R.name) return "name must be 1 to 23 bytes";
+  const char *desc = v["desc"] | "";
+  if (strlen(desc) >= sizeof R.desc) return "desc must be at most 71 bytes";
+  const char *icon = v["icon"] | "leaf";
+  bool okIcon = false;
+  for (const char *k : ICONS) if (!strcmp(icon, k)) okIcon = true;
+  strlcpy(R.id, id, sizeof R.id); strlcpy(R.name, name, sizeof R.name);
+  strlcpy(R.desc, desc, sizeof R.desc); strlcpy(R.icon, okIcon ? icon : "leaf", sizeof R.icon);
+  R.mist = v["mist"] | true;
+  R.kind = RK_USER;
+  JsonArrayConst sa = v["stages"];
+  if (sa.isNull() || sa.size() < 1 || sa.size() > MAX_STAGES) return "stages must be a list of 1 to 4 stages";
+  R.n = sa.size();
+  int i = 0;
+  for (JsonVariantConst s : sa) {
+    Stage &t = R.st[i];
+    String where = String("stage ") + (i + 1) + ": ";
+    const char *sn = s["name"] | "";
+    if (!*sn || strlen(sn) >= sizeof t.name) return where + "name must be 1 to 15 bytes";
+    strlcpy(t.name, sn, sizeof t.name);
+    int days = s["days"] | 0;
+    if (days < 0 || days > 120) return where + "days must be 0 to 120 (0 = until changed by hand)";
+    t.days = days;
+    auto pair = [&](const char *key, int lo, int hi, int &a, int &b) -> String {
+      JsonArrayConst p = s[key];
+      if (p.isNull() || p.size() != 2) return where + key + " must be [low, high]";
+      a = lroundf(p[0].as<float>()); b = lroundf(p[1].as<float>());
+      if (a < lo || b > hi || a > b) return where + key + " must be within " + lo + "-" + hi + " with low <= high";
+      return "";
+    };
+    int a, b; String e;
+    if ((e = pair("soil", 0, 100, a, b)).length()) return e;  t.soilLo = a; t.soilHi = b;
+    if ((e = pair("hum", 0, 100, a, b)).length()) return e;   t.humLo = a;  t.humHi = b;
+    if ((e = pair("temp", 0, 50, a, b)).length()) return e;   t.tLo = a;    t.tHi = b;
+    int light = s["light"] | -1;
+    if (light < 0 || light > 24) return where + "light must be 0 to 24 hours";
+    t.lightH = light;
+    i++;
+  }
+  return "";
+}
+
+void saveUserRecipes() {
+  if (!fsOk) return;
+  JsonDocument d;
+  JsonArray a = d.to<JsonArray>();
+  for (int i = 0; i < nRcp; i++) if (rcps[i].kind == RK_USER) recipeToJson(rcps[i], a.add<JsonObject>());
+  File f = LittleFS.open("/recipes.json", "w");
+  if (!f) { Serial.println("recipes.json: can't write"); return; }
+  serializeJson(d, f);
+  f.close();
+}
+
+void loadUserRecipes() {
+  if (!fsOk) return;
+  File f = LittleFS.open("/recipes.json", "r");
+  if (!f) return;
+  JsonDocument d;
+  DeserializationError err = deserializeJson(d, f);
+  f.close();
+  if (err) { Serial.printf("recipes.json: %s\n", err.c_str()); return; }
+  for (JsonVariantConst v : d.as<JsonArrayConst>()) {
+    if (nRcp >= MAX_RECIPES) break;
+    Recipe r;
+    String e = recipeFromJson(v, r);
+    if (e.length()) Serial.printf("recipes.json: skipped one (%s)\n", e.c_str());
+    else rcps[nRcp++] = r;
+  }
+  Serial.printf("Recipes: %d built-in, %d yours\n", N_BUILTIN, nRcp - N_BUILTIN - 1);
+}
+
+void publishAllDiscovery();
+extern PubSubClient mqtt;
+void stageChanged();
+
+// Add or replace one of your recipes. Returns "" or an error.
+String upsertUserRecipe(const Recipe &r) {
+  int idx = findRecipe(r.id);
+  if (idx >= 0 && rcps[idx].kind != RK_USER) return "that id belongs to a built-in recipe";
+  if (idx < 0) {
+    if (nRcp >= MAX_RECIPES) return "recipe library is full (" + String(MAX_RECIPES - N_BUILTIN - 1) + " of your own); delete one first";
+    idx = nRcp++;
+  }
+  rcps[idx] = r;
+  saveUserRecipes();
+  if (idx == rcpIdx) { stageIdx = min((int)stageIdx, stageCount() - 1); stageChanged(); }
+  if (mqtt.connected()) publishAllDiscovery();   // refresh the recipe list in Home Assistant
+  return "";
+}
+
+String deleteUserRecipe(const char *id) {
+  int idx = findRecipe(id);
+  if (idx < 0) return String("no recipe with id '") + id + "'";
+  if (rcps[idx].kind != RK_USER) return "built-in recipes can't be deleted";
+  if (idx == rcpIdx) return "this recipe is in use; choose another recipe first";
+  for (int i = idx; i < nRcp - 1; i++) rcps[i] = rcps[i + 1];
+  nRcp--;
+  if (rcpIdx > idx) rcpIdx--;
+  saveUserRecipes();
+  if (mqtt.connected()) publishAllDiscovery();
+  return "";
+}
+
 void saveRecipe() {
-  prefs.putUChar("rcp", rcpIdx);   prefs.putUChar("stg", stageIdx);
+  prefs.putString("rcpId", rcpId()); prefs.putUChar("stg", stageIdx);
   prefs.putUInt("stgT", stageStart); prefs.putUInt("plT", plantedAt);
-  prefs.putUChar("cSL", custom.soilLo); prefs.putUChar("cSH", custom.soilHi);
-  prefs.putUChar("cHL", custom.humLo);  prefs.putUChar("cHH", custom.humHi);
-  prefs.putChar("cTL", custom.tLo);     prefs.putChar("cTH", custom.tHi);
-  prefs.putUChar("cLH", custom.lightH);
+  prefs.putUChar("cSL", CUST.soilLo); prefs.putUChar("cSH", CUST.soilHi);
+  prefs.putUChar("cHL", CUST.humLo);  prefs.putUChar("cHH", CUST.humHi);
+  prefs.putChar("cTL", CUST.tLo);     prefs.putChar("cTH", CUST.tHi);
+  prefs.putUChar("cLH", CUST.lightH);
 }
 
 void loadRecipe() {
-  rcpIdx     = prefs.getUChar("rcp", 0);
-  if (rcpIdx > N_BUILTIN) rcpIdx = 0;
-  custom.soilLo = prefs.getUChar("cSL", custom.soilLo); custom.soilHi = prefs.getUChar("cSH", custom.soilHi);
-  custom.humLo  = prefs.getUChar("cHL", custom.humLo);  custom.humHi  = prefs.getUChar("cHH", custom.humHi);
-  custom.tLo    = prefs.getChar("cTL", custom.tLo);     custom.tHi    = prefs.getChar("cTH", custom.tHi);
-  custom.lightH = prefs.getUChar("cLH", custom.lightH);
+  initRecipes();
+  loadUserRecipes();
+  int idx = findRecipe(prefs.getString("rcpId", "").c_str());
+  if (idx < 0) idx = prefs.getUChar("rcp", 0);   // saved by v2.2 / v2.3 (an index; built-in or custom)
+  rcpIdx = (idx >= 0 && idx < nRcp) ? idx : 0;
+  CUST.soilLo = prefs.getUChar("cSL", CUST.soilLo); CUST.soilHi = prefs.getUChar("cSH", CUST.soilHi);
+  CUST.humLo  = prefs.getUChar("cHL", CUST.humLo);  CUST.humHi  = prefs.getUChar("cHH", CUST.humHi);
+  CUST.tLo    = prefs.getChar("cTL", CUST.tLo);     CUST.tHi    = prefs.getChar("cTH", CUST.tHi);
+  CUST.lightH = prefs.getUChar("cLH", CUST.lightH);
   stageIdx   = min((int)prefs.getUChar("stg", 0), stageCount() - 1);
   stageStart = prefs.getUInt("stgT", 0);
   plantedAt  = prefs.getUInt("plT", 0);
@@ -384,7 +562,7 @@ void setStage(int i, uint32_t start) {
 // Start a recipe from day 1 (also used by "Planted today").
 // A recipe only works if it may drive the outputs, so mist and light go back to automatic.
 void plantNow(int idx) {
-  rcpIdx = constrain(idx, 0, N_BUILTIN);
+  rcpIdx = constrain(idx, 0, nRcp - 1);
   stageIdx = 0;
   cfg.mistMode = M_AUTO; cfg.ledMode = M_AUTO; mistBurst = false;
   saveCfg();
@@ -573,26 +751,24 @@ bool setKV(String k, String v) {
   else if (k == "mist_stop")  mistStopReq = true;
   // --- recipes ---
   else if (k == "recipe") {
-    int idx = -1;
-    if (v == "custom") idx = N_BUILTIN;
-    for (int i = 0; i < N_BUILTIN; i++) if (v == RECIPES[i].id) idx = i;
+    int idx = findRecipe(v.c_str());
     if (idx < 0) return false;
     plantNow(idx);
   }
   else if (k == "planted")    plantNow(rcpIdx);
   else if (k == "stage_next") { if (stageIdx + 1 >= stageCount()) return false; setStage(stageIdx + 1, nowEpoch()); }
   else if (k == "stage_prev") { if (stageIdx == 0) return false; setStage(stageIdx - 1, nowEpoch()); }
-  else if (k == "c_soil_lo")  { rng(custom.soilLo, custom.soilHi, true, 0, 100);  stageChanged(); }
-  else if (k == "c_soil_hi")  { rng(custom.soilLo, custom.soilHi, false, 0, 100); stageChanged(); }
-  else if (k == "c_hum_lo")   { rng(custom.humLo, custom.humHi, true, 0, 100);    stageChanged(); }
-  else if (k == "c_hum_hi")   { rng(custom.humLo, custom.humHi, false, 0, 100);   stageChanged(); }
+  else if (k == "c_soil_lo")  { rng(CUST.soilLo, CUST.soilHi, true, 0, 100);  stageChanged(); }
+  else if (k == "c_soil_hi")  { rng(CUST.soilLo, CUST.soilHi, false, 0, 100); stageChanged(); }
+  else if (k == "c_hum_lo")   { rng(CUST.humLo, CUST.humHi, true, 0, 100);    stageChanged(); }
+  else if (k == "c_hum_hi")   { rng(CUST.humLo, CUST.humHi, false, 0, 100);   stageChanged(); }
   else if (k == "c_temp_lo" || k == "c_temp_hi") {
     int x = constrain(v.toInt(), 0, 50);
-    if (k == "c_temp_lo") custom.tLo = x; else custom.tHi = x;
-    if (custom.tLo > custom.tHi) { int8_t t = custom.tLo; custom.tLo = custom.tHi; custom.tHi = t; }
+    if (k == "c_temp_lo") CUST.tLo = x; else CUST.tHi = x;
+    if (CUST.tLo > CUST.tHi) { int8_t t = CUST.tLo; CUST.tLo = CUST.tHi; CUST.tHi = t; }
     stageChanged();
   }
-  else if (k == "c_light")    { custom.lightH = constrain(v.toInt(), 0, 24); stageChanged(); }
+  else if (k == "c_light")    { CUST.lightH = constrain(v.toInt(), 0, 24); stageChanged(); }
   else if (k == "mqtt_host") {
     if (v.length() < 7 || v.length() > 39) return false;
     strlcpy(mqttHost, v.c_str(), sizeof mqttHost);
@@ -661,26 +837,11 @@ size_t cfgJson(char *b, size_t n) {
 
 // All recipes for the app's Plant tab (the custom one carries its current values)
 String recipesJson() {
-  String s; s.reserve(3200);
-  char b[200];
-  s = "[";
-  for (int r = 0; r <= N_BUILTIN; r++) {
-    bool cu = r == N_BUILTIN;
-    const Recipe *R = cu ? nullptr : &RECIPES[r];
-    snprintf(b, sizeof b, "%s{\"id\":\"%s\",\"name\":\"%s\",\"icon\":\"%s\",\"desc\":\"%s\",\"mist\":%s,\"stages\":[",
-             r ? "," : "", cu ? "custom" : R->id, cu ? "Custom" : R->name, cu ? "cog" : R->icon,
-             cu ? "Your own ranges for any plant." : R->desc, (cu || R->mist) ? "true" : "false");
-    s += b;
-    int n = cu ? 1 : R->n;
-    for (int i = 0; i < n; i++) {
-      const Stage &t = cu ? custom : R->st[i];
-      snprintf(b, sizeof b, "%s{\"name\":\"%s\",\"days\":%u,\"soil\":[%u,%u],\"hum\":[%u,%u],\"temp\":[%d,%d],\"light\":%u}",
-               i ? "," : "", t.name, t.days, t.soilLo, t.soilHi, t.humLo, t.humHi, t.tLo, t.tHi, t.lightH);
-      s += b;
-    }
-    s += "]}";
-  }
-  s += "]";
+  JsonDocument d;
+  JsonArray a = d.to<JsonArray>();
+  for (int r = 0; r < nRcp; r++) recipeToJson(rcps[r], a.add<JsonObject>());
+  String s;
+  serializeJson(d, s);
   return s;
 }
 
@@ -1233,8 +1394,8 @@ void publishAllDiscovery() {
   pubSelect("mist", "Mist Mode",       "mist_mode");
   pubSelect("led",  "Grow Light Mode", "led_mode");
   String opts = "[";
-  for (int i = 0; i < N_BUILTIN; i++) { opts += "\""; opts += RECIPES[i].id; opts += "\","; }
-  opts += "\"custom\"]";
+  for (int i = 0; i < nRcp; i++) { opts += i ? ",\"" : "\""; opts += rcps[i].id; opts += "\""; }
+  opts += "]";
   pubSelect("recipe", "Plant Recipe Select", "recipe", opts.c_str(), "");
 }
 
@@ -1306,8 +1467,11 @@ bool authOK() {
   return true;
 }
 
+#include "mcp.h"        // MCP server for AI assistants (POST /mcp)
+
 void setupWeb() {
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html; charset=utf-8", APP_HTML); });
+  server.on("/mcp", HTTP_ANY, handleMcp);
   server.on("/icon.png", HTTP_GET, []() {
     server.sendHeader("Cache-Control", "max-age=604800");
     server.send_P(200, "image/png", (const char *)ICON_PNG, sizeof ICON_PNG);
@@ -1356,6 +1520,23 @@ void setupWeb() {
   server.on("/api/recipes", HTTP_GET, []() {
     server.sendHeader("Access-Control-Allow-Origin", "*");
     server.send(200, "application/json", recipesJson());
+  });
+  // Add or replace one of your recipes: POST a recipe as JSON (same shape as /api/recipes)
+  server.on("/api/recipe", HTTP_POST, []() {
+    JsonDocument d;
+    String e;
+    Recipe r;
+    if (deserializeJson(d, server.arg("plain"))) e = "body must be JSON";
+    else if ((e = recipeFromJson(d.as<JsonVariantConst>(), r)).length() == 0) e = upsertUserRecipe(r);
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    if (e.length()) { JsonDocument o; o["error"] = e; server.send(400, "application/json", jsonStr(o)); }
+    else server.send(200, "application/json", recipesJson());
+  });
+  server.on("/api/recipe_delete", HTTP_GET, []() {
+    String e = deleteUserRecipe(server.arg("id").c_str());
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    if (e.length()) { JsonDocument o; o["error"] = e; server.send(400, "application/json", jsonStr(o)); }
+    else server.send(200, "application/json", recipesJson());
   });
   // Read settings (no args) or change them: /api/control?mist=on&led_color=%23ff0000
   server.on("/api/control", HTTP_GET, []() {
@@ -1471,6 +1652,8 @@ void setup() {
   // Outputs first, so the mist relay and LEDs are off from the very start
   prefs.begin("sm", false);
   loadCfg();
+  fsOk = LittleFS.begin(true);   // formats the small data partition on first boot
+  if (!fsOk) Serial.println("LittleFS failed: your own recipes can't be saved");
   loadRecipe();
   relayWrite(false);
   strip.begin();

@@ -155,6 +155,9 @@ svg.chart text{font-size:9.5px;fill:var(--mute);font-family:inherit}
 .tbar{position:relative;height:10px;border-radius:5px;background:var(--track)}
 .tbar .bd{position:absolute;top:0;bottom:0;border-radius:5px;background:var(--oks);box-shadow:inset 0 0 0 1.5px var(--ok)}
 .tbar .dt{position:absolute;top:-4px;width:18px;height:18px;margin-left:-9px;border-radius:50%;border:3px solid var(--card)}
+.rdel{all:unset;cursor:pointer;font-size:12px;font-weight:650;color:var(--bad);margin-top:6px;display:inline-block}
+.rc .mine{color:var(--acc);font-weight:650;display:inline;margin:0}
+.code{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--card2);border:1px solid var(--line);padding:10px 12px;border-radius:12px;word-break:break-all;margin-top:10px;color:var(--ink)}
 .tv{font-weight:750;color:var(--acc);background:var(--accs);border-radius:10px;padding:3px 8px;font-variant-numeric:tabular-nums}
 /* chrome */
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--glass);backdrop-filter:saturate(180%) blur(18px);-webkit-backdrop-filter:saturate(180%) blur(18px);border-top:1px solid var(--line);padding:7px 8px calc(7px + env(safe-area-inset-bottom));z-index:9}
@@ -289,6 +292,15 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
  <button class="btn sm" onclick="saveBroker()">Save</button></div>
 </div>
 
+<div class=sec>AI assistant (MCP)</div>
+<div class=card>
+ <div class=srow><div class="ico t-vio" data-i="chip:18"></div><div class=k>MCP server<small>Lets Claude or another AI assistant read stats, add recipes and change rules. Home Wi-Fi only.</small></div></div>
+ <div class=srow><div class=k>Address</div><div class=v id=mcpUrl>--</div></div>
+ <div class=srow><div class=k>Token<small>Your admin (update) password, sent as a Bearer token</small></div></div>
+ <div class=code id=mcpCmd></div>
+ <div class=btns><button class="btn ghost" id=mcpCopy><span data-i="link:16"></span>Copy command</button><a class="btn ghost" href="https://github.com/ZhadowValker/soundmind-plant-station#ai-assistant-mcp" target=_blank rel=noopener>Setup guide</a></div>
+</div>
+
 <div class=sec id=installSec>Install the app</div>
 <div class=card id=installCard><div class=srow><div class="ico t-ok" data-i="phone:18"></div>
 <div class=k>Add to your home screen<small><b>iPhone:</b> tap Share, then Add to Home Screen.<br><b>Android:</b> tap &#8942;, then Add to Home screen.</small></div></div></div>
@@ -349,6 +361,7 @@ function icons(r){(r||document).querySelectorAll('[data-i]').forEach(e=>{const p
 let D=null,S=null,H=null,R=null,fails=0,range=288,tab='home',busy=false;
 
 /* ---------- helpers ---------- */
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const hr=h=>{h=h%24;return h==0?'12 AM':h<12?h+' AM':h==12?'12 PM':(h-12)+' PM'};
 const ago=s=>s<45?'just now':s<3600?Math.round(s/60)+' min ago':s<86400?(Math.round(s/360)/10)+' h ago':Math.round(s/86400)+' d ago';
 const sig=r=>r>-55?'Excellent':r>-67?'Good':r>-75?'Fair':'Weak';
@@ -406,7 +419,7 @@ function render(){
   let ms;const b=D.mist_block;
   if(D.mist)ms=(D.mist_why=='cool'?'Cooling pulse':D.mist_why=='humidity'?'Raising humidity':'Spraying')+' · '+D.mist_left_s+' s left';
   else if(b=='off')ms='Automatic mist is off';
-  else if(b=='recipe')ms='Off for the '+D.recipe_name+' recipe';
+  else if(b=='recipe')ms='Off for the '+esc(D.recipe_name)+' recipe';
   else if(b=='night')ms='Paused for the night';
   else if(b=='limit')ms="Today's limit of "+S.mist_day_m+' min is used';
   else if(D.cooling)ms='Cooling · next pulse in '+D.cool_wait_s+' s';
@@ -416,7 +429,7 @@ function render(){
   let ls=D.led?(D.led_mode=='on'?'On · switched on by you':'On · sunlight is low'):(S.led=='off'?'Grow light rule is off':D.t_light<=0?'Stays off in this stage':'Turns on below '+S.led_light+'% sunlight');
   const sc=D.score<0?'Learning':D.score+'% in range';
   $('#activity').innerHTML=
-   '<div class=row><div class="ico t-ok">'+ic('sprout',19)+'</div><div class=tx><b>'+D.recipe_name+(D.stage_count>1?' · '+D.stage:'')+'</b><span>'+(D.day?'Day '+D.day:'Waiting for the clock')+' · '+sc+'</span></div><div class=rt>'+waterTxt()+'</div></div>'+
+   '<div class=row><div class="ico t-ok">'+ic('sprout',19)+'</div><div class=tx><b>'+esc(D.recipe_name+(D.stage_count>1?' · '+D.stage:''))+'</b><span>'+(D.day?'Day '+D.day:'Waiting for the clock')+' · '+sc+'</span></div><div class=rt>'+waterTxt()+'</div></div>'+
    '<div class=row><div class="ico t-info">'+ic('fog',19)+'</div><div class=tx><b>Mist</b><span>'+ms+'</span></div><div class=rt>Today<br>'+(D.mist_today_s<60?D.mist_today_s+' s':mt+' min')+'</div></div>'+
    '<div class=row><div class="ico t-vio">'+ic('bulb',19)+'</div><div class=tx><b>Grow light</b><span>'+ls+'</span></div><div class=rt>'+lightHrs()+'</div></div>'+
    '<div class=row><div class="ico t-'+(D.mqtt?'ok':'mute')+'">'+ic('chip',19)+'</div><div class=tx><b>Home Assistant</b><span>'+(D.mqtt?'Connected and sharing readings':'Not connected')+'</span></div></div>';}
@@ -427,6 +440,8 @@ function render(){
  const n=D.rssi>-55?4:D.rssi>-65?3:D.rssi>-75?2:1;
  $('#wifiV').innerHTML='<span class=bars>'+[5,8,11,14].map((h,i)=>'<i class="'+(i<n?'f':'')+'" style="height:'+h+'px"></i>').join('')+'</span>'+sig(D.rssi)+' · '+D.rssi+' dBm';
  $('#ipV').textContent=D.ip;
+ const mu='http://'+(D.ip||'plantstation.local')+'/mcp';
+ if($('#mcpUrl').textContent!=mu){$('#mcpUrl').textContent=mu;$('#mcpCmd').textContent='claude mcp add --transport http plantstation '+mu+' --header "Authorization: Bearer YOUR_PASSWORD"'}
  const mc=$('#mqttChip');mc.className='pill t-'+(D.mqtt?'ok':'bad');mc.textContent=D.mqtt?'Connected':'Offline';
  $('#fwV').textContent='v'+D.version;$('#upV').textContent=upt(D.uptime_s);$('#idV').textContent=D.id;
  /* rules live values */
@@ -445,17 +460,17 @@ function renderPlant(){if(!D||!R)return;const r=R.find(x=>x.id==D.recipe)||R[0],
   tl='<div class=tl>'+st.map((s,j)=>{const f=j<i?'done':'';let fill='';
    if(j==i)fill='<i style="width:'+(s.days&&D.stage_day?Math.min(100,(D.stage_day-1)/s.days*100+3):100).toFixed(0)+'%"></i>';
    return '<div class="'+f+'" style="flex:'+w[j]+'">'+fill+'</div>'}).join('')+'</div>'+
-   '<div class=tln>'+st.map((s,j)=>'<span class="'+(j==i?'on':'')+'" style="flex:'+w[j]+'">'+s.name+'</span>').join('')+'</div>'}
+   '<div class=tln>'+st.map((s,j)=>'<span class="'+(j==i?'on':'')+'" style="flex:'+w[j]+'">'+esc(s.name)+'</span>').join('')+'</div>'}
  const cur=st[Math.min(i,n-1)];
  let note;
  if(!D.clock)note='Waiting for the internet clock to start counting days.';
- else if(D.ramp<100)note='Soil, air and temperature ease into '+cur.name+' targets over 2 days · '+D.ramp+'% there. Light changed straight away.';
- else if(i+1<n&&cur.days)note=st[i+1].name+' starts in about '+Math.max(0,cur.days-D.stage_day+1)+' days.';
- else if(i+1<n)note='Tap '+(i==0?'"I see sprouts"':'"Next stage"')+' when it is ready for '+st[i+1].name+'.';
- else note=n>1?'Final stage. Harvest and enjoy.':r.desc;
+ else if(D.ramp<100)note='Soil, air and temperature ease into '+esc(cur.name)+' targets over 2 days · '+D.ramp+'% there. Light changed straight away.';
+ else if(i+1<n&&cur.days)note=esc(st[i+1].name)+' starts in about '+Math.max(0,cur.days-D.stage_day+1)+' days.';
+ else if(i+1<n)note='Tap '+(i==0?'"I see sprouts"':'"Next stage"')+' when it is ready for '+esc(st[i+1].name)+'.';
+ else note=n>1?'Final stage. Harvest and enjoy.':esc(r.desc);
  const sprout=i==0&&/Germ|Blackout/.test(cur.name);
- $('#pHero').innerHTML='<div class=rule-h><div class="ico t-ok">'+ic(r.icon,22)+'</div><div class=tx><b style="font-size:17px">'+r.name+'</b><span>'+
-  (n==1?'One stage · same targets every day':cur.name+(cur.days&&D.stage_day?' · day '+D.stage_day+' of '+cur.days:''))+'</span></div>'+(D.day?'<span class="pill t-ok">'+ic('cal',13)+'Day '+D.day+'</span>':'')+'</div>'+
+ $('#pHero').innerHTML='<div class=rule-h><div class="ico t-ok">'+ic(IC[r.icon]?r.icon:'leaf',22)+'</div><div class=tx><b style="font-size:17px">'+esc(r.name)+'</b><span>'+
+  (n==1?'One stage · same targets every day':esc(cur.name)+(cur.days&&D.stage_day?' · day '+D.stage_day+' of '+cur.days:''))+'</span></div>'+(D.day?'<span class="pill t-ok">'+ic('cal',13)+'Day '+D.day+'</span>':'')+'</div>'+
   tl+'<div class=pnote>'+note+'</div><div class=btns>'+
   (i+1<n?'<button class="btn solid" id=pNext>'+(sprout?ic('sprout',16)+'I see sprouts':'Next stage')+'</button>':'<button class="btn ghost" id=pPrev'+(i?'':' hidden')+'>Previous stage</button>')+
   '<button class="btn ghost" id=pPlant>'+ic('cal',16)+'Planted today</button></div>'+
@@ -481,13 +496,19 @@ function renderPlant(){if(!D||!R)return;const r=R.find(x=>x.id==D.recipe)||R[0],
   row('Temperature',' °C',D.temp_c,D.t_temp,0,45)+
   '<div class=trow><div class=trh><b>Grow light</b><span>'+(lh>0?lh+' h a day · '+lightHrs():'Off in this stage')+'</span></div>'+lb+'</div>';
  /* recipe list */
- $('#pList').innerHTML=R.map(x=>'<button class="rc'+(x.id==D.recipe?' on':'')+'" data-r="'+x.id+'"><div class="ico t-'+(x.id==D.recipe?'ok':'mute')+'">'+ic(x.icon,19)+'</div><div><b>'+x.name+'</b><span>'+x.desc+'</span><span>'+
-  (x.stages.length>1?x.stages.length+' stages':'1 stage')+(x.mist?'':' · no mist')+'</span></div></button>').join('');
+ $('#pList').innerHTML=R.map(x=>'<button class="rc'+(x.id==D.recipe?' on':'')+'" data-r="'+esc(x.id)+'"><div class="ico t-'+(x.id==D.recipe?'ok':'mute')+'">'+ic(IC[x.icon]?x.icon:'leaf',19)+'</div><div><b>'+esc(x.name)+'</b><span>'+esc(x.desc)+'</span><span>'+
+  (x.kind=='user'?'<span class=mine>Yours</span> · ':'')+(x.stages.length>1?x.stages.length+' stages':'1 stage')+(x.mist?'':' · no mist')+'</span>'+
+  (x.kind=='user'&&x.id!=D.recipe?'<span class=rdel data-del="'+esc(x.id)+'">Delete</span>':'')+'</div></button>').join('');
  const cu=R.find(x=>x.id=='custom'),c=$('#pCustom');c.hidden=D.recipe!='custom';
  if(cu){const s=cu.stages[0],m={c_soil_lo:s.soil[0],c_soil_hi:s.soil[1],c_hum_lo:s.hum[0],c_hum_hi:s.hum[1],c_temp_lo:s.temp[0],c_temp_hi:s.temp[1],c_light:s.light};
   c.querySelectorAll('[data-c]').forEach(el=>{if(el!==document.activeElement)el.value=m[el.dataset.c]})}
 }
-$('#pList').addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(!b||!R)return;const id=b.dataset.r,x=R.find(r=>r.id==id);
+$('#mcpCopy').addEventListener('click',()=>{const t=$('#mcpCmd').textContent;
+ (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('Copied · put your password in'),()=>toast('Select the text and copy it',1))});
+$('#pList').addEventListener('click',async e=>{const del=e.target.closest('[data-del]');
+ if(del){e.stopPropagation();const id=del.dataset.del;if(!confirm('Delete the recipe "'+id+'"?'))return;
+  try{const r=await fetch('/api/recipe_delete?id='+encodeURIComponent(id));const j=await r.json();if(!r.ok)throw j.error;R=j;renderPlant();toast('Recipe deleted')}catch(x){toast(typeof x=='string'?x:"Couldn't delete",1)}return}
+ const b=e.target.closest('[data-r]');if(!b||!R)return;const id=b.dataset.r,x=R.find(r=>r.id==id);
  if(id==D.recipe){if(id=='custom')$('#pCustom').scrollIntoView({behavior:'smooth'});return}
  if(confirm('Switch to '+x.name+'? Day 1 starts today, and mist and grow light go to automatic.'))ctl('recipe='+id,x.name+' recipe on · all automatic').then(loadRecipes)});
 $('#evX').addEventListener('click',()=>{if(D)lsSet('evseen',D.event);$('#evhint').hidden=true});

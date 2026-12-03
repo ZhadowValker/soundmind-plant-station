@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.4.0 - MCP server and your own recipes
+- **MCP server on the board** at `POST /mcp` (Streamable HTTP, JSON responses). AI assistants
+  such as Claude can read status, stats and history, save / delete / start recipes, change
+  growth stages, read and change rules, set modes and mist now. Needs the admin password as a
+  Bearer token.
+- **Your own recipes**, saved in the board's flash (`/recipes.json`, LittleFS): up to 17, with
+  1-4 stages each. Added over MCP or `POST /api/recipe`, shown in the app as "Yours", deletable.
+- **Limits for AI changes:** daily mist limit 1-60 min, night pause can't be switched off, bursts
+  up to 60 s, cooling pulses up to 15 s and at least 30 s apart. Recipes are checked and wrong
+  values are rejected with a reason.
+- App: Settings → **AI assistant (MCP)** card with the address and a ready-to-copy command.
+- Home Assistant's recipe selector now lists your own recipes too.
+- New library: ArduinoJson 7.2.1.
+
 ## v2.3.0 - recipes take charge
 - Choosing a recipe or tapping **Planted today** puts the mist and grow light on automatic.
 - When either is switched off or on by hand later, you're told and offered a one-tap fix:

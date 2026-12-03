@@ -66,6 +66,14 @@ RECIPES = [
     {"id": "custom", "name": "Custom", "icon": "cog", "desc": "Your own ranges for any plant.", "mist": True,
      "stages": [st("Custom", 0, [40, 60], [40, 70], [18, 28], 12)]},
 ]
+for _r in RECIPES:
+    _r["kind"] = "custom" if _r["id"] == "custom" else "builtin"
+# An example of a recipe added from the app or over MCP
+RECIPES.append({"id": "tomato", "name": "Cherry tomato", "icon": "sprout", "desc": "Added over MCP: sprout warm, then lots of light.",
+                "mist": True, "kind": "user",
+                "stages": [st("Germination", 7, [65, 80], [70, 90], [22, 28], 0),
+                           st("Seedling", 21, [55, 70], [50, 70], [20, 27], 16),
+                           st("Fruiting", 0, [50, 70], [50, 70], [20, 29], 14)]})
 # Demo plant: coriander, 13 days in (seedling, day 3)
 plant = {"recipe": "coriander", "stage": 1, "planted": time.time() - 12.4 * 86400,
          "stage_start": time.time() - 2.4 * 86400, "event": "Coriander moved to Seedling: grow light now 14 h",
@@ -212,7 +220,7 @@ def control(q):
         elif k == "stage_prev" and plant["stage"] > 0:
             set_stage(plant["stage"] - 1, time.time())
         elif k.startswith("c_"):
-            c = RECIPES[-1]["stages"][0]
+            c = next(r for r in RECIPES if r["id"] == "custom")["stages"][0]
             key, i = {"c_soil_lo": ("soil", 0), "c_soil_hi": ("soil", 1), "c_hum_lo": ("hum", 0), "c_hum_hi": ("hum", 1),
                       "c_temp_lo": ("temp", 0), "c_temp_hi": ("temp", 1), "c_light": ("light", None)}.get(k, (None, None))
             if key == "light":
@@ -253,6 +261,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send(history())
         elif u.path == "/api/recipes":
             self.send(RECIPES)
+        elif u.path == "/api/recipe_delete":
+            rid = dict(parse_qsl(u.query)).get("id", "")
+            if any(r["id"] == rid and r.get("kind") == "user" for r in RECIPES) and rid != plant["recipe"]:
+                RECIPES[:] = [r for r in RECIPES if r["id"] != rid]
+                self.send(RECIPES)
+            else:
+                self.send({"error": "can't delete that recipe"}, code=400)
         elif u.path in ("/api/restart", "/api/wifi_reset"):
             self.send({"ok": True})
         elif u.path == "/icon.png":
