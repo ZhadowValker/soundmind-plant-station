@@ -182,6 +182,8 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
  <div class=c><b id=soilv>--</b><small>soil moisture</small></div></div>
  <div><div class=eyebrow>Plant health</div><h1 id=headline>Connecting&hellip;</h1><p id=detail>Getting the latest readings.</p></div>
 </div>
+<div class="card hint" id=pwhint hidden><div class="ico t-warn" data-i="shield:19"></div><div><b>Choose your own password</b><span>The station still uses the default one.</span></div>
+<button class="btn sm solid" onclick="go('settings');setTimeout(()=>$('#secCard').scrollIntoView({behavior:'smooth'}),50)">Set it</button></div>
 <div class="card hint" id=autohint hidden><div class="ico t-warn" data-i="alert:19"></div><div><b id=autoT>Not automatic</b><span id=autoS></span></div>
 <button class="btn sm solid" onclick="makeAuto()">Make automatic</button></div>
 <div class="card hint" id=evhint hidden><div class="ico t-ok" data-i="sprout:19"></div><div><b>Plant update</b><span id=evT></span></div>
@@ -292,6 +294,24 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
  <button class="btn sm" onclick="saveBroker()">Save</button></div>
 </div>
 
+<div class=sec id=secSec>Security</div>
+<div class=card id=httpsCard hidden>
+ <div class=rule-h><div class="ico t-ok" data-i="shield:20"></div><b>Secure address (HTTPS)</b><span class=pill id=httpsChip></span></div>
+ <p style="font-size:13px;color:var(--sub);margin:8px 0 0">The plant station encrypts the app with its own certificate, made on the board. No internet needed. The first time on each phone the browser warns about it: tap <b>Advanced</b>, then <b>Continue</b>.</p>
+ <div class=code id=httpsUrl></div>
+ <div class=btns><a class="btn solid" id=httpsGo href=#>Open secure app</a><button class="btn ghost" onclick="toast('Use https:// for the app. Home Assistant and MCP keep using http://')">Why both?</button></div>
+</div>
+<div class=card id=secCard>
+ <div class=rule-h><div class="ico t-ok" data-i="shield:20"></div><b>Admin password</b><span class=pill id=pwChip></span></div>
+ <p style="font-size:13px;color:var(--sub);margin:8px 0 0">Used for updates, restart, Forget Wi-Fi and the MCP link page. Pick something easy to remember, 8 to 32 characters.</p>
+ <div class=srow style="margin-top:10px"><input class=tin id=pwOld type=password autocomplete=current-password placeholder="Current password" aria-label="Current password"></div>
+ <div class=srow><input class=tin id=pwNew type=password autocomplete=new-password placeholder="New password" aria-label="New password"></div>
+ <div class=srow><input class=tin id=pwNew2 type=password autocomplete=new-password placeholder="New password again" aria-label="New password again"></div>
+ <p id=pwErr style="font-size:13px;color:var(--bad);margin:6px 0 0" hidden></p>
+ <button class="btn solid" style="width:100%;margin-top:10px" onclick="changePw()">Change password</button>
+ <div class=note><span data-i="restart:15"></span>Forgot it? Hold the BOOT button on the board for 3 to 8 seconds, then let go: the password goes back to <b>&nbsp;soundmind</b>.</div>
+</div>
+
 <div class=sec>AI assistant (MCP)</div>
 <div class=card>
  <div class=srow><div class="ico t-vio" data-i="chip:18"></div><div class=k>MCP server<small>Lets Claude or another AI assistant read stats, add recipes and change rules. Home Wi-Fi only.</small></div></div>
@@ -377,6 +397,14 @@ async function loadRecipes(){try{R=await api('/api/recipes');renderPlant()}catch
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 function cal(v,msg){ctl('cal='+v,msg)}
 function makeAuto(){ctl('mist=auto&led=auto','Mist and light are automatic')}
+async function changePw(){const o=$('#pwOld').value,n=$('#pwNew').value,n2=$('#pwNew2').value,e=$('#pwErr');
+ const err=m=>{e.textContent=m;e.hidden=!m};
+ if(!o)return err('Enter the current password');if(n.length<8||n.length>32)return err('Use 8 to 32 characters');
+ if(n!=n2)return err('The new passwords are different');err('');
+ try{const r=await fetch('/api/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({old:o,new:n})});
+  const j=await r.json();if(!r.ok)return err(j.error||'Not changed');
+  ['#pwOld','#pwNew','#pwNew2'].forEach(s=>$(s).value='');toast('Password changed');poll()}catch(x){err("Couldn't reach the plant station")}}
+['#pwOld','#pwNew','#pwNew2'].forEach(s=>$(s).addEventListener('input',()=>{$('#pwErr').hidden=true}));
 function saveBroker(){const v=$('#mqttIn').value.trim();if(v.length<7){toast('Enter the broker address',1);return}ctl('mqtt_host='+encodeURIComponent(v),'Broker saved')}
 
 /* ---------- home ---------- */
@@ -408,6 +436,12 @@ function render(){
   tile('hum','Air humidity',D.humidity==null?'--':D.humidity,'%',D.humidity_status)+
   tile('sun','Sunlight',D.light,'%',D.light_status)+
   tile('rain','Rain',D.rain_pct,'%',D.rain_status);
+ $('#pwhint').hidden=!D.pass_default;
+ const sec=location.protocol=='https:',hu='https://'+(D.ip||location.hostname)+'/';
+ $('#httpsCard').hidden=!D.https;
+ if(D.https){const hc=$('#httpsChip');hc.className='pill t-'+(sec?'ok':'warn');hc.textContent=sec?'You are on it':'Not in use';
+  $('#httpsUrl').textContent='https://plantstation.local/  ·  '+hu;$('#httpsGo').href=hu;$('#httpsGo').hidden=sec}
+ const pc=$('#pwChip');pc.className='pill t-'+(D.pass_default?'warn':'ok');pc.textContent=D.pass_default?'Default':'Your own';
  /* recipe needs automatic outputs */
  const man=D.manual||'',mm=man.includes('mist'),ml=man.includes('light');
  const aT=mm&&ml?'Mist and grow light are not automatic':mm?(D.mist_mode=='off'?'Mist is switched off':'Mist is on by hand'):(D.led_mode=='off'?'Grow light is switched off':'Grow light is on by hand');
@@ -613,6 +647,6 @@ if(matchMedia('(display-mode: standalone)').matches||navigator.standalone){$('#i
 
 icons();buildRules();
 const h0=location.hash.slice(1);if(['plant','rules','history','settings'].includes(h0))go(h0);
-ctl('');loadRecipes();setInterval(poll,2000);setInterval(()=>{if(tab=='history')loadHist()},60000);
+ctl('clock='+Math.floor(Date.now()/1000)+','+new Date().getTimezoneOffset());loadRecipes();   /* the phone tells the station the time: no internet needed */setInterval(poll,2000);setInterval(()=>{if(tab=='history')loadHist()},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
 </script></body></html>)APP";

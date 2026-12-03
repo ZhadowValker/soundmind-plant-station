@@ -329,25 +329,35 @@ void mcpNewToken() {
   Serial.println("MCP: new token created");
 }
 
+// Your own MCP key: 8-32 characters, a-z, 0-9 and "-" (it goes in a web address)
+bool mcpKeyOk(const String &k) {
+  if (k.length() < 8 || k.length() > 32) return false;
+  for (char c : k) if (!(islower(c) || isdigit(c) || c == '-')) return false;
+  return true;
+}
+
 void mcpLoadToken() {
   strlcpy(mcpToken, prefs.getString("mcpTok", "").c_str(), sizeof mcpToken);
-  if (strlen(mcpToken) < 16) mcpNewToken();   // first start: make one
+  if (!mcpKeyOk(mcpToken)) mcpNewToken();   // first start: make one
 }
 
 bool mcpAuthOK() {
-  if (server.authenticate("admin", OTA_PASS)) return true;   // Basic admin:<password>
+  if (server.authenticate("admin", adminPass)) return true;   // Basic admin:<password>
   String h = server.header("Authorization");
-  return h == String("Bearer ") + mcpToken || h == String("Bearer ") + OTA_PASS;
+  return h == String("Bearer ") + mcpToken || h == String("Bearer ") + adminPass;
 }
 
 // Token page (admin login): shows the token, ready-made commands and a "New token" button
 void handleMcpTokenPage() {
   if (!authOK()) return;
+  String err;
   if (server.method() == HTTP_POST) {
-    mcpNewToken();
-    server.sendHeader("Location", "/mcp-token");
-    server.send(303);
-    return;
+    String k = server.arg("key");
+    k.trim(); k.toLowerCase();
+    if (!k.length()) mcpNewToken();                                    // "New random key"
+    else if (mcpKeyOk(k)) { strlcpy(mcpToken, k.c_str(), sizeof mcpToken); prefs.putString("mcpTok", mcpToken); }
+    else err = "Use 8 to 32 characters: a-z, 0-9 and -";
+    if (!err.length()) { server.sendHeader("Location", "/mcp-token"); server.send(303); return; }
   }
   String ip = WiFi.localIP().toString();
   String p = FPSTR(PAGE_HEAD);
@@ -372,8 +382,14 @@ void handleMcpTokenPage() {
          "(see the README, \"Public link\").</p>");
   p += "<p class=s>Token on its own, for an <code>Authorization: Bearer</code> header:</p><pre id=tok>" + String(mcpToken) +
        "</pre><button class=g onclick=\"cp('tok')\">Copy</button>";
-  p += F("<form method=POST action=/mcp-token onsubmit=\"return confirm('Make a new link? Assistants using the old one stop working.')\">"
-         "<button class=g style=\"margin-top:22px\">New link</button></form>"
+  p += F("<p class=s><b>Choose your own key</b> (easy to remember, e.g. green-leaf-42). Assistants using the old link stop working.</p>");
+  if (err.length()) p += "<p style=\"color:#d0463f;font-size:13px\">" + err + "</p>";
+  p += F("<form method=POST action=/mcp-token style=\"display:flex;gap:8px\"><input name=key required minlength=8 maxlength=32 "
+         "pattern=\"[a-z0-9\\-]{8,32}\" placeholder=green-leaf-42 autocapitalize=off autocomplete=off "
+         "style=\"flex:1;min-width:0;font:inherit;padding:10px;border-radius:10px;border:1px solid #8885;background:transparent;color:inherit\">"
+         "<button style=\"margin:0\">Save</button></form>"
+         "<form method=POST action=/mcp-token onsubmit=\"return confirm('Make a new random key? Assistants using the old link stop working.')\">"
+         "<button class=g style=\"margin-top:14px\">New random key</button></form>"
          "<p><a href=/#settings style=\"color:#2f9e6b\">Back to the app</a></p></div>"
          "<script>function cp(id){const t=document.getElementById(id).textContent;"
          "const d=()=>{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();"
@@ -385,6 +401,7 @@ void handleMcpTokenPage() {
 }
 
 void handleMcpCore(bool linkOK);
+String mcpProcess(const String &body, int &status);
 void handleMcp() { handleMcpCore(false); }
 
 // /mcp/<token>: the token is in the link, so the assistant needs no header. Wrong token = 404.
@@ -393,7 +410,7 @@ bool handleMcpLink() {
   if (!u.startsWith("/mcp/")) return false;
   String tok = u.substring(5);
   if (tok.endsWith("/")) tok.remove(tok.length() - 1);
-  if (tok.length() < 16 || tok != mcpToken) {
+  if (tok.length() < 8 || tok != mcpToken) {
     server.send(404, "application/json", "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"Unknown MCP link. Get the current one in the app: Settings, AI assistant (MCP).\"}}");
     return true;
   }
@@ -420,10 +437,19 @@ void handleMcpCore(bool linkOK) {
       "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"Send Authorization: Bearer <MCP token>. Get the token in the app: Settings, AI assistant (MCP), Get token.\"}}");
     return;
   }
+  int st;
+  String out = mcpProcess(server.arg("plain"), st);
+  if (st == 202) { server.send(202); return; }
+  server.send(st, "application/json", out);
+}
+
+// Run one HTTP body of JSON-RPC (single message or batch). status: 200, 202 (nothing to send) or 400.
+// Used by POST /mcp, /mcp/<token> and the internet relay.
+String mcpProcess(const String &body, int &status) {
   JsonDocument req;
-  if (deserializeJson(req, server.arg("plain"))) {
-    server.send(400, "application/json", "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse error\"}}");
-    return;
+  if (deserializeJson(req, body)) {
+    status = 400;
+    return "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse error\"}}";
   }
   String out;
   if (req.is<JsonArray>()) {                 // batch (older MCP versions)
@@ -435,6 +461,6 @@ void handleMcpCore(bool linkOK) {
   } else {
     out = mcpHandle(req.as<JsonVariantConst>());
   }
-  if (!out.length()) { server.send(202); return; }   // notifications only
-  server.send(200, "application/json", out);
+  status = out.length() ? 200 : 202;   // 202 = notifications only
+  return out;
 }

@@ -43,12 +43,60 @@ def get(path):
     with urllib.request.urlopen(BASE + path, timeout=15) as r:
         return json.loads(r.read().decode())
 
+if PHASE == "v25":
+    import re
+    auth = {"Authorization": "Basic " + base64.b64encode(("admin:" + PW).encode()).decode()}
+    def post_pw(old, new):
+        req = urllib.request.Request(BASE + "/api/password", data=json.dumps({"old": old, "new": new}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r: return r.status
+        except urllib.error.HTTPError as e: return e.code
+    check("password: wrong current -> 403", post_pw("not-the-password", "whatever-123") == 403)
+    check("password: too short -> 400", post_pw(PW, "short") == 400)
+    check("password: the default is refused -> 400", post_pw(PW, "soundmind") == 400)
+    if 8 <= len(PW) <= 32 and all(32 <= ord(c) <= 126 for c in PW):
+        tmp = "Temp-pass-4821"
+        check("password: change works", post_pw(PW, tmp) == 200)
+        r = urllib.request.Request(BASE + "/mcp-token", headers={"Authorization": "Basic " + base64.b64encode(("admin:" + tmp).encode()).decode()})
+        try:
+            urllib.request.urlopen(r, timeout=10); check("new password logs in", True)
+        except urllib.error.HTTPError as e: check("new password logs in", False, str(e.code))
+        check("password: changed back", post_pw(tmp, PW) == 200)
+    else:
+        print("SKIP password round-trip (current password isn't 8-32 plain characters)")
+    def keypage(key=None):
+        req = urllib.request.Request(BASE + "/mcp-token", headers=auth, method="POST" if key is not None else "GET",
+                                     data=("key=" + key).encode() if key is not None else None)
+        if key is not None: req.add_header("Content-Type", "application/x-www-form-urlencoded")
+        with urllib.request.urlopen(req, timeout=15) as r: return r.read().decode()
+    html = keypage("AB")
+    check("own key: too short is refused", "Use 8 to 32" in html)
+    keypage("test-leaf-4821")
+    def linkping(tok):
+        req = urllib.request.Request(BASE + "/mcp/" + tok, data=b'{"jsonrpc":"2.0","id":1,"method":"ping"}',
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r: return r.status
+        except urllib.error.HTTPError as e: return e.code
+    check("own key: link works", linkping("test-leaf-4821") == 200)
+    keypage("")   # back to a new random key
+    check("own key: old key stops working", linkping("test-leaf-4821") == 404)
+    with urllib.request.urlopen(BASE + "/api/data", timeout=10) as r: d = json.loads(r.read().decode())
+    check("data has pass_default and heap", "pass_default" in d and d.get("heap", 0) > 0, f'pass_default={d["pass_default"]} heap={d["heap"]}')
+    import time as _t
+    with urllib.request.urlopen(BASE + "/api/control?clock=%d,-330" % int(_t.time()), timeout=10) as r: r.read()
+    with urllib.request.urlopen(BASE + "/api/data", timeout=10) as r: d = json.loads(r.read().decode())
+    check("clock from phone accepted, clock valid", d["clock"] is True)
+    print(f"\n{sum(results)}/{len(results)} passed")
+    sys.exit(0 if all(results) else 1)
+
 if PHASE == "new-token":
     import re
     def page(method):
         req = urllib.request.Request(BASE + "/mcp-token", data=b"" if method == "POST" else None, method=method,
                                      headers={"Authorization": "Basic " + base64.b64encode(("admin:" + PW).encode()).decode()})
-        with urllib.request.urlopen(req, timeout=15) as r: return re.search(r'id=tok>([a-z0-9]+)<', r.read().decode()).group(1)
+        with urllib.request.urlopen(req, timeout=15) as r: return re.search(r'id=tok>([a-z0-9-]+)<', r.read().decode()).group(1)
     old = page("GET"); new = page("POST")
     def ping(tok):
         req = urllib.request.Request(BASE + "/mcp", data=b'{"jsonrpc":"2.0","id":1,"method":"ping"}',
@@ -85,7 +133,7 @@ def token_page(method="GET"):
     with urllib.request.urlopen(req, timeout=15) as r:
         html = r.read().decode()
     import re
-    m = re.search(r'id=tok>([a-z0-9]+)<', html)
+    m = re.search(r'id=tok>([a-z0-9-]+)<', html)
     return m.group(1) if m else None
 
 try:

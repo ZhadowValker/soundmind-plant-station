@@ -155,11 +155,26 @@ Once the board is running this firmware, every later update can go over Wi-Fi. N
 3. A setup page opens. If it doesn't, browse to `http://192.168.4.1`. Pick your home Wi-Fi and enter its password.
 4. The board restarts and joins your network. The OLED's last slide shows its **IP address**.
 5. Open **`http://plantstation.local`** or `http://<that-IP>` on your phone.
-6. **Add to Home Screen:**
+6. **Choose your password:** the app shows "Choose your own password". Go to Settings → Security, enter the current one (`soundmind`) and pick something easy to remember (8 to 32 characters).
+7. **Add to Home Screen:**
    * iPhone: tap **Share → Add to Home Screen**.
    * Android: tap **⋮ → Add to Home screen**.
 
-To move it to another network, **hold the BOOT button for 5 s** or use Settings → **Forget Wi-Fi**.
+The station gets the time from your phone each time you open the app, so it works without internet (it also uses internet time when there is internet).
+
+**BOOT button on the board:**
+| Hold | What happens |
+|---|---|
+| 3 to 8 s, then let go | The admin password goes back to `soundmind` (if you forgot yours) |
+| 10 s | Forget Wi-Fi and show the setup QR code again (or use Settings → **Forget Wi-Fi**) |
+
+### Secure app (HTTPS)
+The station also serves the app at **`https://plantstation.local`** (or `https://<IP>`), encrypted with a certificate the board makes for itself. No internet and no outside certificate authority are involved.
+
+* The first time on each phone or computer, the browser warns that it doesn't know the certificate. Tap **Advanced → Continue** (Chrome/Edge) or **Show details → visit this website** (Safari). After that it's encrypted.
+* The secure address is shown in Settings → Security → **Secure address**.
+* Plain `http://` stays on too, for Home Assistant, MCP clients and older devices.
+* Limits: up to 3 secure connections at once; the first request on a new connection takes about 2 s (the encryption handshake), later ones about 50 ms.
 
 ---
 
@@ -270,6 +285,7 @@ Your settings (rules, calibration, Wi-Fi, MQTT broker) are kept through updates.
 src/main.cpp            firmware: sensors, rules, OLED, web server, MQTT, OTA
 src/app_html.h          the phone app (HTML + CSS + JS, served from flash)
 src/mcp.h               MCP server for AI assistants (tools, limits, JSON-RPC)
+src/https.h             HTTPS on port 443 with a certificate the board makes itself
 src/icon_png.h          home-screen icon (generated)
 platformio.ini          board, pinned library versions, build settings
 secrets.example.ini     copy to secrets.ini for your OTA password (git-ignored)
@@ -286,7 +302,8 @@ tools/make_arduino_sketch.py   makes an Arduino IDE copy in arduino/
 |---|---|
 | Pins | `#define PIN_...` near the top |
 | Number of LEDs | `LED_COUNT` |
-| Time zone | `TZ_INFO` (POSIX format, e.g. `"CET-1CEST,M3.5.0,M10.5.0/3"`) |
+| Time zone | Set automatically from your phone. `TZ_INFO` is only the start-up default (POSIX format, e.g. `"CET-1CEST,M3.5.0,M10.5.0/3"`) |
+| HTTPS certificate, secure connections | `src/https.h` (`makeCert()`, `max_open_sockets`) |
 | Wi-Fi setup network name / hostname | `AP_NAME`, `HOSTNAME` |
 | Manual-mist safety limit | `MIST_MANUAL_MAX_MS` |
 | Plant recipes and stages | `RECIPES[]` (copy any change to `RECIPES` in `tools/mock_server.py`) |
@@ -351,7 +368,7 @@ In the app, open **Settings → AI assistant (MCP) → Get MCP link** and log in
 http://plantstation.local/mcp/<token>
 ```
 
-The page has **Copy** buttons, ready-made commands, the same link with the IP address (if `plantstation.local` doesn't resolve on your computer), and **New link**, which makes a new token so the old link stops working. Treat the link like a password.
+The page has **Copy** buttons, ready-made commands and the same link with the IP address (if `plantstation.local` doesn't resolve on your computer). You can **choose your own key** that's easy to remember (8 to 32 characters: a-z, 0-9 and `-`, e.g. `green-leaf-42`), or make a **new random key**. Either way the old link stops working. Treat the link like a password.
 
 The link works on your home network. The board doesn't need a cloud account.
 
@@ -382,7 +399,7 @@ Claude Desktop starts local MCP servers as programs, so it uses a small bridge, 
 3. Fully quit and reopen Claude Desktop. **plantstation** appears in the chat's tools menu.
 
 ### Claude on the web and phone
-Those connect to custom connectors from Anthropic's servers over the internet, so they need a **public HTTPS** link. Your plant station is only on your home network. A public link needs a relay or tunnel, which isn't built in yet.
+Those connect to custom connectors from Anthropic's servers over the internet, so they need a link that is reachable from the internet. The plant station stays on your home network by design, so connectors in the Claude web and phone apps can't reach it. Use Claude Code or Claude Desktop on a computer on the same Wi-Fi.
 
 ### Other MCP clients
 Any client that speaks MCP Streamable HTTP can use the link, or `http://plantstation.local/mcp` with the header `Authorization: Bearer <token>` (the token is shown on the link page; your admin password also works).
@@ -442,6 +459,8 @@ curl -s http://plantstation.local/mcp -H "Authorization: Bearer YOUR_TOKEN" -H "
 | `GET /api/data` | Live readings + status (JSON) |
 | `GET /api/history` | `{interval_s, age_s, rows:[[temp×10, hum, light, soil, rain, flags], …]}`. Flags: 1 = mist, 2 = light, 4/8 = temp/hum valid |
 | `GET /api/recipes` | All recipes and their stages (JSON); `kind` is `builtin`, `custom` or `user` |
+| `POST /api/password` | Change the admin password: `{"old":"…","new":"…"}` (8 to 32 characters) |
+| `GET /api/control?clock=<unix>,<tz>` | Set the clock and time zone (the app does this when it opens; `tz` is JavaScript's `getTimezoneOffset()`) |
 | `POST /api/recipe` | Add or replace one of your own recipes (JSON body, same shape as `/api/recipes`) |
 | `GET /api/recipe_delete?id=…` | Delete one of your own recipes |
 | `POST /mcp` | MCP server (JSON-RPC), see [AI assistant (MCP)](#ai-assistant-mcp). Needs the MCP token (or the admin password) |
@@ -455,11 +474,14 @@ curl -s http://plantstation.local/mcp -H "Authorization: Bearer YOUR_TOKEN" -H "
 
 ## Security
 
-* The app and API are **open to anyone on your local network**, the same as most smart plugs. Don't expose the board to the internet: no port forwarding.
-* Firmware updates need the **admin password**:
-  * **Release binaries** use the default `soundmind`. Flashing a release means anyone on your Wi-Fi who knows that default could upload firmware.
-  * **For your own password**, build from source with `secrets.ini` (PlatformIO) or edit `OTA_PASS` (Arduino IDE).
-* `secrets.ini` is git-ignored. Never commit real passwords.
+* **Standalone by design:** the app, MCP server, recipes and rules all run on the board. Nothing needs the internet or a website. Don't expose the board to the internet (no port forwarding).
+* The app and API are **open to anyone on your local network**, the same as most smart plugs.
+* The **admin password** protects firmware updates, restart, Forget Wi-Fi and the MCP link page:
+  * Set it in the app: **Settings → Security**. It's saved on the board.
+  * Release binaries start with `soundmind`, and the app asks you to change it.
+  * Builds from source start with `ota_pass` from `secrets.ini` (git-ignored; never commit real passwords).
+  * Forgot it? Hold BOOT for 3 to 8 s and let go: it goes back to `soundmind`.
+* Use **`https://`** to keep the password from crossing your Wi-Fi unencrypted (see [Secure app](#secure-app-https)).
 
 ---
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.5.0 - standalone: your password, phone clock, HTTPS
+- **Your own admin password**, set in the app (Settings → Security) and saved on the board; no
+  rebuild needed. A fresh board (password `soundmind`) shows "Choose your own password".
+- **BOOT button:** hold 3 to 8 s and let go to put the password back to `soundmind`;
+  hold 10 s to forget Wi-Fi (was 5 s).
+- **Choose your own MCP key** (e.g. `green-leaf-42`) on the MCP link page, or make a random one.
+- **Clock from your phone:** the app sends the time and time zone when it opens, so day counting,
+  the night pause and light hours work without internet. Internet time is still used when available.
+- **HTTPS from the board:** `https://plantstation.local`, with an EC P-256 certificate the board
+  makes for itself (for plantstation.local and its IP). The first visit on each device shows a
+  browser warning once. Plain HTTP stays on for Home Assistant and MCP. Up to 3 secure connections.
+- Removed the unfinished internet relay: the station is standalone by design.
+
 ## v2.4.2 - one-link MCP setup
 - **MCP link with the token inside:** `http://plantstation.local/mcp/<token>`. Settings → AI assistant
   (MCP) → **Get MCP link** (admin login) shows it with Copy buttons and ready-made commands; add it

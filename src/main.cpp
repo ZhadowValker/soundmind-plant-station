@@ -7,9 +7,12 @@
 //    driven by plant recipes with growth stages, set from the phone web app
 //  - Wi-Fi pairing portal (WiFiManager), mDNS plantstation.local
 //  - Phone app at /, JSON API at /api/data, history at /api/history
+//  - HTTPS on port 443 with the board's own certificate (https.h); HTTP stays on port 80
+//  - MCP server for AI assistants (mcp.h); admin password set in the app
+//  - Clock and time zone from the phone when the app opens (no internet needed)
 //  - OTA: web upload at /update (+ PlatformIO espota)
 //  - MQTT state + Home Assistant auto-discovery
-//  - Hold BOOT 5 s = forget Wi-Fi and re-pair
+//  - BOOT button: hold 3-8 s = password back to "soundmind"; hold 10 s = forget Wi-Fi
 // =============================================================
 #include <Arduino.h>
 #include <Wire.h>
@@ -50,7 +53,7 @@
 #define RAIN_WET_PCT 30   // at/above = rain YES
 
 // ---- identity / network ----
-#define FW_VERSION        "2.4.2"
+#define FW_VERSION        "2.5.0"
 #define HOSTNAME          "plantstation"
 #define AP_NAME           "SoundMind-Setup"
 #define MQTT_BASE         "soundmind/plantstation"
@@ -75,6 +78,13 @@ PubSubClient mqtt(net);
 WiFiManagerParameter *mqttParam = nullptr;
 
 char mqttHost[40] = MQTT_DEFAULT_HOST;
+// Admin password: you choose it in the app (Settings, Security). Starts as OTA_PASS from the build
+// ("soundmind" for release files) and goes back to that when you hold BOOT for 3-8 s.
+char adminPass[33] = OTA_PASS;
+bool passIsDefault() { return !strcmp(adminPass, "soundmind"); }
+// Time zone as a POSIX string; set from your phone when you open the app (no internet needed)
+char tzInfo[24] = TZ_INFO;
+bool httpsOnFlag = false;   // HTTPS server running (see https.h)
 char devId[8];
 char clientId[32];
 bool servicesStarted = false;
@@ -972,7 +982,7 @@ size_t buildJson(char *b, size_t n) {
     "\"day\":%d,\"stage_day\":%d,\"stage_days\":%u,\"ramp\":%d,"
     "\"t_soil\":[%.0f,%.0f],\"t_hum\":[%.0f,%.0f],\"t_temp\":[%.0f,%.0f],\"t_light\":%d,"
     "\"score\":%d,\"water_in_h\":%d,\"event\":\"%s\",\"event_age_s\":%ld,\"clock\":%s,"
-    "\"manual\":\"%s\",\"manual_any\":%s,\"cool_paused\":%s,\"cool_paused_min\":%ld,"
+    "\"manual\":\"%s\",\"manual_any\":%s,\"cool_paused\":%s,\"cool_paused_min\":%ld,\"pass_default\":%s,\"heap\":%u,\"https\":%s,"
     "\"rssi\":%d,\"ip\":\"%s\",\"mqtt\":%s,\"uptime_s\":%lu}",
     devId, t, tempStatus(), h, humStatus(),
     lightPct, lightStatus(),
@@ -986,6 +996,7 @@ size_t buildJson(char *b, size_t n) {
     tgt.soilLo, tgt.soilHi, tgt.humLo, tgt.humHi, tgt.tLo, tgt.tHi, tgt.lightH,
     score, waterInH, eventMsg, evAge, ep ? "true" : "false",
     manualStr(), anyManual() ? "true" : "false", coolPaused() ? "true" : "false", coolPausedMin(),
+    passIsDefault() ? "true" : "false", (unsigned)ESP.getFreeHeap(), httpsOnFlag ? "true" : "false",
     on ? WiFi.RSSI() : 0, on ? WiFi.localIP().toString().c_str() : "",
     mqtt.connected() ? "true" : "false", (unsigned long)(millis() / 1000));
 }
@@ -1502,11 +1513,41 @@ void sendWaitPage(const char *title, const char *msg) {
 }
 
 bool authOK() {
-  if (!server.authenticate("admin", OTA_PASS)) { server.requestAuthentication(); return false; }
+  if (!server.authenticate("admin", adminPass)) { server.requestAuthentication(); return false; }
   return true;
 }
 
+// The app sends "<unix seconds>,<JS timezone offset in minutes>" when it opens, so the station knows the
+// time and time zone without internet. Internet time (NTP), when there is internet, wins on small differences.
+void setClockFromPhone(const String &v) {
+  int comma = v.indexOf(',');
+  long long epoch = atoll(v.c_str());
+  if (comma > 0) {
+    int off = v.substring(comma + 1).toInt();             // e.g. -330 for India (UTC+5:30)
+    if (off >= -840 && off <= 720) {
+      char tz[24];
+      snprintf(tz, sizeof tz, "LT%c%d:%02d", off < 0 ? '-' : '+', abs(off) / 60, abs(off) % 60);
+      if (strcmp(tz, tzInfo)) {
+        strlcpy(tzInfo, tz, sizeof tzInfo);
+        prefs.putString("tz", tzInfo);
+        setenv("TZ", tzInfo, 1); tzset();
+        Serial.printf("Time zone from phone: %s\n", tzInfo);
+        ledDirty = true;
+      }
+    }
+  }
+  if (epoch < 1700000000LL || epoch > 4000000000LL) return;
+  long long now = time(nullptr);
+  if (now < 1700000000LL || llabs(now - epoch) > 60) {   // no clock yet, or more than a minute off
+    struct timeval tv = { (time_t)epoch, 0 };
+    settimeofday(&tv, nullptr);
+    Serial.println("Clock set from the phone");
+    recipeTick();
+  }
+}
+
 #include "mcp.h"        // MCP server for AI assistants (POST /mcp)
+#include "https.h"      // HTTPS on port 443 with the board's own certificate
 
 void setupWeb() {
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html; charset=utf-8", APP_HTML); });
@@ -1585,6 +1626,7 @@ void setupWeb() {
   });
   // Read settings (no args) or change them: /api/control?mist=on&led_color=%23ff0000
   server.on("/api/control", HTTP_GET, []() {
+    if (server.hasArg("clock")) setClockFromPhone(server.arg("clock"));
     bool changed = false;
     for (int i = 0; i < server.args(); i++)
       if (setKV(server.argName(i), server.arg(i))) changed = true;
@@ -1592,6 +1634,24 @@ void setupWeb() {
     char b[900]; cfgJson(b, sizeof b);
     server.sendHeader("Access-Control-Allow-Origin", "*");
     server.send(200, "application/json", b);
+  });
+  // Change the admin password: POST {"old":"...","new":"..."} (8-32 characters)
+  server.on("/api/password", HTTP_POST, []() {
+    JsonDocument d;
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    if (deserializeJson(d, server.arg("plain"))) { server.send(400, "application/json", "{\"error\":\"send JSON\"}"); return; }
+    String oldp = d["old"] | "", newp = d["new"] | "";
+    if (oldp != adminPass) { delay(1000); server.send(403, "application/json", "{\"error\":\"The current password is wrong\"}"); return; }
+    bool ok = newp.length() >= 8 && newp.length() <= 32;
+    for (char c : newp) if (c < 32 || c > 126) ok = false;
+    if (!ok) { server.send(400, "application/json", "{\"error\":\"Use 8 to 32 letters, numbers or symbols\"}"); return; }
+    if (newp == "soundmind") { server.send(400, "application/json", "{\"error\":\"Choose something other than the default\"}"); return; }
+    strlcpy(adminPass, newp.c_str(), sizeof adminPass);
+    prefs.putString("admPw", adminPass);
+    ArduinoOTA.setPassword(adminPass);
+    Serial.println("Admin password changed");
+    stateDirty = true;
+    server.send(200, "application/json", "{\"ok\":true}");
   });
   server.on("/api/config", HTTP_GET, []() {
     if (!authOK()) return;
@@ -1618,7 +1678,7 @@ void setupWeb() {
       otaActive = false;
     },
     []() {
-      if (!server.authenticate("admin", OTA_PASS)) return;
+      if (!server.authenticate("admin", adminPass)) return;
       HTTPUpload &up = server.upload();
       if (up.status == UPLOAD_FILE_START) {
         otaActive = true; drawOta(-1, 0);
@@ -1637,7 +1697,7 @@ void setupWeb() {
 
 void setupOta() {
   ArduinoOTA.setHostname(HOSTNAME);
-  ArduinoOTA.setPassword(OTA_PASS);
+  ArduinoOTA.setPassword(adminPass);
   ArduinoOTA.onStart([]() { otaActive = true; drawOta(0, 0); });
   ArduinoOTA.onProgress([](unsigned p, unsigned t) { drawOta(t ? p * 100 / t : 0, 0); });
   ArduinoOTA.onEnd([]() { drawOta(100, 0); });
@@ -1648,9 +1708,10 @@ void setupOta() {
 
 void startServices() {
   servicesStarted = true;
-  configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com");
+  configTzTime(tzInfo, "pool.ntp.org", "time.google.com");   // internet time if there is internet; else the phone's
   setupOta();
   setupWeb();
+  startHttps();
   mqtt.setServer(mqttHost, 1883);
   Serial.printf("Online: http://%s.local  IP %s  MQTT %s\n", HOSTNAME,
                 WiFi.localIP().toString().c_str(), mqttHost);
@@ -1663,27 +1724,42 @@ void saveParams() {
   mqtt.setServer(mqttHost, 1883);
 }
 
-// ---------- BOOT button: hold 5 s to forget Wi-Fi ----------
+// ---------- BOOT button ----------
+//   release after 3-8 s  -> password back to the default (shown on the screen)
+//   keep holding to 10 s -> forget Wi-Fi and re-pair
+void resetPassword() {
+  strlcpy(adminPass, "soundmind", sizeof adminPass);   // the public default; the app then asks for a new one
+  prefs.putString("admPw", adminPass);
+  ArduinoOTA.setPassword(adminPass);
+  Serial.println("Password reset to the default");
+}
+
 bool bootButtonTick() {
   static uint32_t pressedAt = 0;
   if (digitalRead(PIN_BOOT) == LOW) {
     if (!pressedAt) pressedAt = millis();
     uint32_t held = millis() - pressedAt;
+    if (held >= 10000) {
+      showMsg("Wi-Fi reset", "Forgetting network...", "Rebooting");
+      wm.resetSettings();
+      delay(1500);
+      ESP.restart();
+    }
     if (held > 1000) {
       char b[24];
-      int left = 5 - (int)(held / 1000);
-      if (left <= 0) {
-        showMsg("Wi-Fi reset", "Forgetting network...", "Rebooting");
-        wm.resetSettings();
-        delay(1500);
-        ESP.restart();
-      }
-      snprintf(b, sizeof b, "Keep holding: %d s", left);
-      showMsg("Reset Wi-Fi?", b, "Release to cancel");
+      if (held < 3000)      { snprintf(b, sizeof b, "Keep holding: %lu s", 3 - held / 1000); showMsg("Reset password?", b, "Release to cancel"); }
+      else if (held < 8000) { snprintf(b, sizeof b, "Wi-Fi reset in %lu s", 10 - held / 1000); showMsg("Release now to", "reset password", b); }
+      else                  { snprintf(b, sizeof b, "Keep holding: %lu s", 10 - held / 1000); showMsg("Forget Wi-Fi?", b, "Release to cancel"); }
       return true;
     }
-  } else {
+  } else if (pressedAt) {
+    uint32_t held = millis() - pressedAt;
     pressedAt = 0;
+    if (held >= 3000 && held < 8000) {
+      resetPassword();
+      showMsg("Password reset", "admin / soundmind", "Change it in the app");
+      delay(4000);
+    }
   }
   return false;
 }
@@ -1696,6 +1772,9 @@ void setup() {
 
   // Outputs first, so the mist relay and LEDs are off from the very start
   prefs.begin("sm", false);
+  strlcpy(adminPass, prefs.getString("admPw", OTA_PASS).c_str(), sizeof adminPass);
+  strlcpy(tzInfo, prefs.getString("tz", TZ_INFO).c_str(), sizeof tzInfo);
+  setenv("TZ", tzInfo, 1); tzset();
   loadCfg();
   fsOk = LittleFS.begin(true);   // formats the small data partition on first boot
   if (!fsOk) Serial.println("LittleFS failed: your own recipes can't be saved");
