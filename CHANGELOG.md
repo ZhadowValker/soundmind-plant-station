@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.1.1
+- OLED no longer shows a warning sign for humid air (above 60 %). It now warns
+  only for dry air (below 30 %), matching the app and the plant-health message.
+
 ## v2.1.0 - first public release
 - Open-sourced under the MIT license.
 - OTA password now comes from a git-ignored `secrets.ini` (default `soundmind`).

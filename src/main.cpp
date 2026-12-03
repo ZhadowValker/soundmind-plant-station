@@ -48,7 +48,7 @@
 #define RAIN_WET_PCT 30   // at/above = rain YES
 
 // ---- identity / network ----
-#define FW_VERSION        "2.1.0"
+#define FW_VERSION        "2.1.1"
 #define HOSTNAME          "plantstation"
 #define AP_NAME           "SoundMind-Setup"
 #define MQTT_BASE         "soundmind/plantstation"
@@ -188,7 +188,7 @@ void readAll() {
 // ---------- plain-language status ----------
 bool thirsty()            { return soilPct < cfg.soilLow; }
 bool tempAlert()          { return !isnan(tempC) && (tempC < 18 || tempC > 30); }   // Cold or Hot
-bool humAlert()           { return !isnan(hum) && (hum < 30 || hum > 60); }         // Dry air or Humid
+bool humAlert()           { return !isnan(hum) && hum < 30; }   // Dry air only: humid air is good for plants
 const char* soilStatus()  { return soilPct < cfg.soilLow ? "Thirsty" : soilPct <= 70 ? "Happy" : "Soaked"; }
 const char* tempStatus()  { return isnan(tempC) ? "--" : tempC < 18 ? "Cold" : tempC <= 30 ? "Comfy" : "Hot"; }
 const char* humStatus()   { return isnan(hum) ? "--" : hum < 30 ? "Dry air" : hum <= 60 ? "Comfy" : "Humid"; }
@@ -199,7 +199,7 @@ const char* rainStatus()  { return rainPct < RAIN_WET_PCT ? "Dry" : rainPct < 60
 // 0 = good, 1 = keep an eye on it, 2 = act now
 int healthLevel() {
   if (thirsty()) return 2;
-  if (tempAlert() || (!isnan(hum) && hum < 30)) return 1;
+  if (tempAlert() || humAlert()) return 1;
   return 0;
 }
 const char* healthMsg() {
