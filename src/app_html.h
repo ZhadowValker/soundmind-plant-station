@@ -221,7 +221,7 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
  <div class=sent><b>Cool down:</b> above <span class=tv id=rTHi>--</span>, mist <input class=pin type=number inputmode=numeric data-k=cool_on_s min=2 max=60> s, wait
  <input class=pin type=number inputmode=numeric data-k=cool_gap_s min=20 max=900 style="width:3.9em"> s and check again.</div>
  <div class=sent><b>Raise humidity:</b> below <span class=tv id=rHLo>--</span>, spray <input class=pin type=number inputmode=numeric data-k=mist_on_s min=3 max=600> s, then rest
- <input class=pin type=number inputmode=numeric data-k=mist_gap_m min=1 max=240> min.</div>
+ <input class=pin type=number inputmode=numeric data-k=mist_gap_s min=10 max=3600 style="width:3.9em"> s and check again.</div>
  <div class="sent s2">Always stops when air reaches <span class=tv id=rHHi>--</span>. At most <input class=pin type=number inputmode=numeric data-k=mist_day_m min=0 max=240> min a day &middot; 0 = no limit.</div>
  <div class=srow style="margin-top:8px"><div class=k>Pause at night<small>From <select class=pin data-k=night_from id=selNF></select> to <select class=pin data-k=night_to id=selNT></select>. Wet leaves overnight invite fungus.</small></div>
  <label class=sw><input type=checkbox data-k=night aria-label="Pause mist at night"><span></span></label></div>
@@ -400,7 +400,7 @@ function render(){
   else if(b=='night')ms='Paused for the night';
   else if(b=='limit')ms="Today's limit of "+S.mist_day_m+' min is used';
   else if(D.cooling)ms='Cooling · next pulse in '+D.cool_wait_s+' s';
-  else if(D.mist_rest_s>0)ms='Resting · can spray again in '+Math.ceil(D.mist_rest_s/60)+' min';
+  else if(D.mist_rest_s>0)ms='Resting · checks again in '+(D.mist_rest_s<60?D.mist_rest_s+' s':Math.ceil(D.mist_rest_s/60)+' min');
   else ms='Cools above '+D.t_temp[1]+'°C · sprays below '+D.t_hum[0]+'% humidity';
   const mt=Math.round(D.mist_today_s/60);
   let ls=D.led?(D.led_mode=='on'?'On · switched on by you':'On · sunlight is low'):(S.led=='off'?'Grow light rule is off':D.t_light<=0?'Stays off in this stage':'Turns on below '+S.led_light+'% sunlight');

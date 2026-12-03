@@ -48,7 +48,7 @@
 #define RAIN_WET_PCT 30   // at/above = rain YES
 
 // ---- identity / network ----
-#define FW_VERSION        "2.2.0"
+#define FW_VERSION        "2.2.1"
 #define HOSTNAME          "plantstation"
 #define AP_NAME           "SoundMind-Setup"
 #define MQTT_BASE         "soundmind/plantstation"
@@ -136,7 +136,7 @@ const char *MODE_LABELS[] = { "Auto", "On", "Off" };
 struct Cfg {
   uint8_t  mistMode = M_AUTO;
   uint16_t mistOnSec = 20;       // humidity burst length
-  uint16_t mistGapMin = 5;       // rest between humidity bursts
+  uint16_t mistGapSec = 30;      // rest between humidity bursts (lets the mist spread before re-checking)
   uint8_t  coolOnSec = 5;        // cooling pulse length
   uint16_t coolGapSec = 60;      // wait between cooling pulses
   uint8_t  mistDayMin = 15;      // automatic mist limit per day (0 = no limit)
@@ -296,7 +296,7 @@ bool     coolActive = false;  // too hot: keep pulsing until it cools down
 void loadCfg() {
   cfg.mistMode   = prefs.getUChar("mMode", cfg.mistMode);
   cfg.mistOnSec  = prefs.getUShort("mOn", cfg.mistOnSec);
-  cfg.mistGapMin = prefs.getUShort("mGap", cfg.mistGapMin);
+  cfg.mistGapSec = prefs.getUShort("mGapS", cfg.mistGapSec);
   cfg.coolOnSec  = prefs.getUChar("cOn", cfg.coolOnSec);
   cfg.coolGapSec = prefs.getUShort("cGap", cfg.coolGapSec);
   cfg.mistDayMin = prefs.getUChar("mDay", cfg.mistDayMin);
@@ -320,7 +320,7 @@ void loadCfg() {
 
 void saveCfg() {
   prefs.putUChar("mMode", cfg.mistMode);   prefs.putUShort("mOn", cfg.mistOnSec);
-  prefs.putUShort("mGap", cfg.mistGapMin); prefs.putUChar("cOn", cfg.coolOnSec);
+  prefs.putUShort("mGapS", cfg.mistGapSec); prefs.putUChar("cOn", cfg.coolOnSec);
   prefs.putUShort("cGap", cfg.coolGapSec); prefs.putUChar("mDay", cfg.mistDayMin);
   prefs.putBool("nPause", cfg.nightPause); prefs.putUChar("nFrom", cfg.nightFrom);
   prefs.putUChar("nTo", cfg.nightTo);      prefs.putBool("rInv", cfg.relayInv);
@@ -459,7 +459,7 @@ const char *mistBlock() {
 bool humFull() { return !isnan(hum) && hum >= tgt.humHi; }
 
 bool mistResting() {   // rest after a humidity burst
-  return mistEverRan && !mistOn && millis() - mistEnd < (uint32_t)cfg.mistGapMin * 60000UL;
+  return mistEverRan && !mistOn && millis() - mistEnd < (uint32_t)cfg.mistGapSec * 1000UL;
 }
 long coolWaitS() {     // seconds until the next cooling pulse may start
   if (!mistEverRan || mistOn) return 0;
@@ -599,7 +599,8 @@ bool setKV(String k, String v) {
     readAll();
   }
   else if (k == "mist_on_s")  cfg.mistOnSec  = constrain(v.toInt(), 3, 600);
-  else if (k == "mist_gap_m") cfg.mistGapMin = constrain(v.toInt(), 1, 240);
+  else if (k == "mist_gap_s") cfg.mistGapSec = constrain(v.toInt(), 10, 3600);
+  else if (k == "mist_gap_m") cfg.mistGapSec = constrain(v.toInt(), 1, 60) * 60;   // older apps / MQTT
   else if (k == "cool_on_s")  cfg.coolOnSec  = constrain(v.toInt(), 2, 60);
   else if (k == "cool_gap_s") cfg.coolGapSec = constrain(v.toInt(), 20, 900);
   else if (k == "mist_day_m") cfg.mistDayMin = constrain(v.toInt(), 0, 240);
@@ -631,12 +632,12 @@ void applyCfgChange() {
 
 size_t cfgJson(char *b, size_t n) {
   return snprintf(b, n,
-    "{\"mist\":\"%s\",\"mist_on_s\":%u,\"mist_gap_m\":%u,\"cool_on_s\":%u,\"cool_gap_s\":%u,"
+    "{\"mist\":\"%s\",\"mist_on_s\":%u,\"mist_gap_s\":%u,\"cool_on_s\":%u,\"cool_gap_s\":%u,"
     "\"mist_day_m\":%u,\"night\":%s,\"night_from\":%u,\"night_to\":%u,\"relay_inv\":%s,"
     "\"led\":\"%s\",\"led_light\":%u,\"led_effect\":\"%s\",\"led_color\":\"#%06lx\",\"led_bright\":%u,"
     "\"led_start\":%u,\"soil_dry\":%u,\"soil_wet\":%u,"
     "\"rain_dry\":%u,\"rain_wet\":%u,\"mqtt_host\":\"%s\"}",
-    MODE_NAMES[cfg.mistMode], (unsigned)cfg.mistOnSec, (unsigned)cfg.mistGapMin,
+    MODE_NAMES[cfg.mistMode], (unsigned)cfg.mistOnSec, (unsigned)cfg.mistGapSec,
     (unsigned)cfg.coolOnSec, (unsigned)cfg.coolGapSec, (unsigned)cfg.mistDayMin,
     cfg.nightPause ? "true" : "false", (unsigned)cfg.nightFrom, (unsigned)cfg.nightTo,
     cfg.relayInv ? "true" : "false",
@@ -743,7 +744,7 @@ size_t buildJson(char *b, size_t n) {
   bool on = WiFi.isConnected();
   uint32_t ms = millis(), ep = nowEpoch();
   long left = mistOn ? max(0L, (long)(mistLenMs / 1000) - (long)((ms - mistStart) / 1000)) : 0;
-  long rest = mistResting() ? (long)cfg.mistGapMin * 60 - (long)((ms - mistEnd) / 1000) : 0;
+  long rest = mistResting() ? (long)cfg.mistGapSec - (long)((ms - mistEnd) / 1000) : 0;
   long last = !mistEverRan ? -1 : mistOn ? 0 : (long)((ms - mistEnd) / 1000);
   const Stage &st = curStage();
   long evAge = (eventMsg[0] && eventAt && ep >= eventAt) ? (long)(ep - eventAt) : -1;
@@ -1034,7 +1035,11 @@ void drawCare() {
                                                                                      : " off for recipe", sizeof b);
   else if (cfg.mistMode == M_AUTO && coolActive) snprintf(b, sizeof b, " cooling, next %lds", coolWaitS());
   else if (cfg.mistMode == M_AUTO && mistResting())
-    snprintf(b, sizeof b, " resting %lu min", (unsigned long)((cfg.mistGapMin * 60000UL - (now - mistEnd)) / 60000 + 1));
+  {
+    long left = (long)cfg.mistGapSec - (long)((now - mistEnd) / 1000);
+    if (left >= 60) snprintf(b, sizeof b, " resting %ld min", left / 60 + 1);
+    else            snprintf(b, sizeof b, " resting %lds", max(0L, left));
+  }
   else if (cfg.mistMode == M_AUTO) snprintf(b, sizeof b, " cools above %.0fC", tgt.tHi);
   else strlcpy(b, cfg.mistMode == M_ON ? " manual on" : " switched off", sizeof b);
   oled.drawStr(0, 37, b);

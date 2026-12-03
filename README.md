@@ -168,7 +168,7 @@ To move it to another network, **hold the BOOT button for 5 s** or use Settings 
 * **Plant:** pick a recipe, see the growth stage and day count, the targets compared with live readings, the in-range score and the water forecast. Buttons: **Planted today** (start from day 1), **I see sprouts** / **Next stage**, and an editor for the custom recipe.
 * **Rules:** written as sentences. Tap any green number to change it; changes save straight away. The limits in the light-green boxes come from your recipe.
   * *Cool down:* "Above **25 °C**, mist **5** s, wait **60** s and check again." It keeps pulsing until it's 0.5 °C under the recipe's maximum.
-  * *Raise humidity:* "Below **50 %**, spray **20** s, then rest **5** min."
+  * *Raise humidity:* "Below **50 %**, spray **20** s, then rest **30** s and check again." The rest lets the mist spread so the sensor reads the room, not the mist cloud.
   * *Safety:* always stops at the recipe's humidity maximum, at most **15** min a day, and **pause at night** (8 PM–6 AM by default) because leaves that stay wet overnight get fungus.
   * *Grow light:* "Turn on when sunlight is below **30 %**, from **6 AM** for **14 h**." The hours come from the recipe. Pick a colour (Grow = red + blue) and a brightness.
 * **History:** 6, 12 or 24 hours of charts, with the recipe's target range as a green band. Drag a finger across a chart to read past values. Readings are kept in RAM, so they reset when the board restarts.
@@ -343,7 +343,7 @@ python tools/make_icon.py          # tools/icon.png + src/icon_png.h
 | `GET /api/data` | Live readings + status (JSON) |
 | `GET /api/history` | `{interval_s, age_s, rows:[[temp×10, hum, light, soil, rain, flags], …]}`. Flags: 1 = mist, 2 = light, 4/8 = temp/hum valid |
 | `GET /api/recipes` | All recipes and their stages (JSON) |
-| `GET /api/control?key=value` | Change a setting, returns all settings. Keys: `mist`, `mist_burst`, `mist_stop`, `mist_on_s`, `mist_gap_m`, `cool_on_s`, `cool_gap_s`, `mist_day_m`, `night`, `night_from`, `night_to`, `relay_inv`, `led`, `led_light`, `led_effect`, `led_color`, `led_bright`, `led_start`, `mqtt_host`, `cal` (`soil_dry`, `soil_wet`, `soil_reset`, `rain_dry`, `rain_wet`, `rain_reset`). Recipes: `recipe=<id>`, `planted=1`, `stage_next=1`, `stage_prev=1`, `c_soil_lo`, `c_soil_hi`, `c_hum_lo`, `c_hum_hi`, `c_temp_lo`, `c_temp_hi`, `c_light` |
+| `GET /api/control?key=value` | Change a setting, returns all settings. Keys: `mist`, `mist_burst`, `mist_stop`, `mist_on_s`, `mist_gap_s`, `cool_on_s`, `cool_gap_s`, `mist_day_m`, `night`, `night_from`, `night_to`, `relay_inv`, `led`, `led_light`, `led_effect`, `led_color`, `led_bright`, `led_start`, `mqtt_host`, `cal` (`soil_dry`, `soil_wet`, `soil_reset`, `rain_dry`, `rain_wet`, `rain_reset`). Recipes: `recipe=<id>`, `planted=1`, `stage_next=1`, `stage_prev=1`, `c_soil_lo`, `c_soil_hi`, `c_hum_lo`, `c_hum_hi`, `c_temp_lo`, `c_temp_hi`, `c_light` |
 | `GET /api/restart`, `GET /api/wifi_reset` | Need the admin login |
 | `GET/POST /update` | Firmware upload page, needs the admin login |
 

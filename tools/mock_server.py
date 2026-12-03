@@ -31,7 +31,7 @@ def load_app():
 
 
 cfg = {
-    "mist": "auto", "mist_on_s": 20, "mist_gap_m": 5, "cool_on_s": 5, "cool_gap_s": 60,
+    "mist": "auto", "mist_on_s": 20, "mist_gap_s": 30, "cool_on_s": 5, "cool_gap_s": 60,
     "mist_day_m": 15, "night": True, "night_from": 20, "night_to": 6,
     "relay_inv": False, "led": "auto", "led_light": 30, "led_effect": "grow",
     "led_color": "#ff00ff", "led_bright": 150, "led_start": 6,

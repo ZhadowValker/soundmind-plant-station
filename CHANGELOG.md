@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.2.1
+- Dry-air mist now rests **30 s** between bursts (was 5 min) and the rest is set in seconds
+  (10 s to 60 min). API/MQTT key `mist_gap_s`; the old `mist_gap_m` still works.
+
 ## v2.2.0 - plant recipes
 - New **Plant** tab: pick a recipe (General, Coriander, Rainforest, Desert, Seed starting,
   Microgreens or Custom). Each recipe has target ranges for soil, humidity, temperature and
