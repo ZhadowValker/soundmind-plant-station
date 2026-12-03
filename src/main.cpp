@@ -50,7 +50,7 @@
 #define RAIN_WET_PCT 30   // at/above = rain YES
 
 // ---- identity / network ----
-#define FW_VERSION        "2.4.0"
+#define FW_VERSION        "2.4.1"
 #define HOSTNAME          "plantstation"
 #define AP_NAME           "SoundMind-Setup"
 #define MQTT_BASE         "soundmind/plantstation"
@@ -196,7 +196,7 @@ int      nRcp = 0;
 uint8_t  rcpIdx = 0;                  // index into rcps[]
 uint8_t  stageIdx = 0;
 uint32_t stageStart = 0, plantedAt = 0;   // unix time, 0 = not known yet (no clock)
-char     eventMsg[80] = "";
+char     eventMsg[112] = "";
 uint32_t eventAt = 0;
 
 // Targets in force right now (blended over 2 days after a stage change)
@@ -333,8 +333,22 @@ uint32_t mistLenMs = 0;       // length of the current run
 uint32_t mistTodayMs = 0;     // mist time used today (all reasons)
 int      mistYday = -1;       // day-of-year mistTodayMs belongs to
 bool     coolActive = false;  // too hot: keep pulsing until it cools down
+// Smart cooling: if 10 minutes of pulses don't bring the temperature down by 0.5 C, mist can't
+// cool this room (air already humid / room warmer than the target), so cooling pauses for an hour.
+#define COOL_TRY_MS    (10UL * 60 * 1000)
+#define COOL_PAUSE_MS  (60UL * 60 * 1000)
+#define COOL_MIN_DROP  0.5f
+uint32_t coolTryStart = 0, coolPauseStart = 0;
+float    coolTryTemp = NAN;
+bool     coolPausedFlag = false;
+bool     coolPaused() { return coolPausedFlag && millis() - coolPauseStart < COOL_PAUSE_MS; }
+long     coolPausedMin() { return coolPaused() ? (long)((COOL_PAUSE_MS - (millis() - coolPauseStart)) / 60000) + 1 : 0; }
+uint32_t mistSavedAt = 0;      // the day's mist total is saved to flash at most once a minute
+bool     mistUsedDirty = false;
 
 void loadCfg() {
+  mistTodayMs    = prefs.getUInt("mUsed", 0);    // today's mist so far, kept through restarts
+  mistYday       = prefs.getInt("mDayK", -1);
   cfg.mistMode   = prefs.getUChar("mMode", cfg.mistMode);
   cfg.mistOnSec  = prefs.getUShort("mOn", cfg.mistOnSec);
   cfg.mistGapSec = prefs.getUShort("mGapS", cfg.mistGapSec);
@@ -660,14 +674,37 @@ long coolWaitS() {     // seconds until the next cooling pulse may start
 void automationTick() {
   uint32_t now = millis();
 
-  // --- daily mist budget resets at midnight ---
+  // --- daily mist budget resets at midnight; saved so a restart doesn't reset it ---
   struct tm ti;
-  if (getLocalTime(&ti, 0) && ti.tm_yday != mistYday) { mistYday = ti.tm_yday; mistTodayMs = 0; }
+  if (getLocalTime(&ti, 0)) {
+    int key = ti.tm_year * 400 + ti.tm_yday;
+    if (key != mistYday) { mistYday = key; mistTodayMs = 0; mistUsedDirty = true; mistSavedAt = 0; }
+  }
+  if (mistUsedDirty && (!mistSavedAt || now - mistSavedAt >= 60000)) {
+    prefs.putUInt("mUsed", mistTodayMs); prefs.putInt("mDayK", mistYday);
+    mistUsedDirty = false; mistSavedAt = now ? now : 1;
+  }
 
   // --- too hot: cool with short pulses until 0.5 C under the recipe's max ---
   if (!isnan(tempC)) {
     if (tempC > tgt.tHi) coolActive = true;
     else if (tempC <= tgt.tHi - 0.5f) coolActive = false;
+  }
+
+  // --- smart cooling: judge every 10 minutes of cooling; pause for an hour if it isn't working ---
+  if (coolPausedFlag && !coolPaused()) { coolPausedFlag = false; coolTryStart = 0; stateDirty = true; }
+  if (!coolActive || cfg.mistMode != M_AUTO || *mistBlock() || coolPausedFlag || isnan(tempC)) {
+    coolTryStart = 0;                                   // not trying to cool right now
+  } else if (!coolTryStart) {
+    coolTryStart = now ? now : 1; coolTryTemp = tempC;
+  } else if (now - coolTryStart >= COOL_TRY_MS) {
+    if (tempC > coolTryTemp - COOL_MIN_DROP) {          // 10 minutes and not even 0.5 C cooler
+      coolPausedFlag = true; coolPauseStart = now; coolTryStart = 0; stateDirty = true;
+      char b[100];
+      snprintf(b, sizeof b, "Mist can't cool this room (%.1f C, %.0f%% humidity). Cooling paused 1 h: try a fan or a cooler spot",
+               tempC, isnan(hum) ? 0.0f : hum);
+      setEvent(b);
+    } else { coolTryStart = now; coolTryTemp = tempC; }   // it's working: keep going
   }
 
   // --- mist: short runs with a rest in between, never runs dry forever ---
@@ -693,7 +730,7 @@ void automationTick() {
       if (mistWhy == MW_HUM && humFull()) want = false;   // humidity reached the recipe's max
       if (mistWhy == MW_MANUAL) want = false;              // switched from On back to Auto
     } else if (!*mistBlock()) {
-      if (coolActive && !humFull() && coolWaitS() == 0) {
+      if (coolActive && !coolPaused() && !humFull() && coolWaitS() == 0) {
         want = true; why = MW_COOL; len = (uint32_t)cfg.coolOnSec * 1000UL;
       } else if (!isnan(hum) && hum < tgt.humLo && !mistResting()) {
         want = true; why = MW_HUM; len = (uint32_t)cfg.mistOnSec * 1000UL;
@@ -703,7 +740,7 @@ void automationTick() {
   if (want != mistOn) {
     mistOn = want;
     if (want) { mistStart = now; mistEverRan = true; mistWhy = why; mistLenMs = len; }
-    else      { mistEnd = now; mistTodayMs += now - mistStart; mistWhy = MW_NONE; }
+    else      { mistEnd = now; mistTodayMs += now - mistStart; mistWhy = MW_NONE; mistUsedDirty = true; }
     relayWrite(want);
     stateDirty = true;
     Serial.printf("Mist %s (%s)\n", want ? "ON" : "OFF", want ? MIST_WHY[why] : MODE_NAMES[cfg.mistMode]);
@@ -935,7 +972,7 @@ size_t buildJson(char *b, size_t n) {
     "\"day\":%d,\"stage_day\":%d,\"stage_days\":%u,\"ramp\":%d,"
     "\"t_soil\":[%.0f,%.0f],\"t_hum\":[%.0f,%.0f],\"t_temp\":[%.0f,%.0f],\"t_light\":%d,"
     "\"score\":%d,\"water_in_h\":%d,\"event\":\"%s\",\"event_age_s\":%ld,\"clock\":%s,"
-    "\"manual\":\"%s\",\"manual_any\":%s,"
+    "\"manual\":\"%s\",\"manual_any\":%s,\"cool_paused\":%s,\"cool_paused_min\":%ld,"
     "\"rssi\":%d,\"ip\":\"%s\",\"mqtt\":%s,\"uptime_s\":%lu}",
     devId, t, tempStatus(), h, humStatus(),
     lightPct, lightStatus(),
@@ -948,7 +985,7 @@ size_t buildJson(char *b, size_t n) {
     dayNum(), sd, st.days, tgt.rampPct,
     tgt.soilLo, tgt.soilHi, tgt.humLo, tgt.humHi, tgt.tLo, tgt.tHi, tgt.lightH,
     score, waterInH, eventMsg, evAge, ep ? "true" : "false",
-    manualStr(), anyManual() ? "true" : "false",
+    manualStr(), anyManual() ? "true" : "false", coolPaused() ? "true" : "false", coolPausedMin(),
     on ? WiFi.RSSI() : 0, on ? WiFi.localIP().toString().c_str() : "",
     mqtt.connected() ? "true" : "false", (unsigned long)(millis() / 1000));
 }
@@ -1213,6 +1250,7 @@ void drawCare() {
   else if (cfg.mistMode == M_AUTO && *blk)
     strlcpy(b, !strcmp(blk, "night") ? " paused for night" : !strcmp(blk, "limit") ? " daily limit used"
                                                                                      : " off for recipe", sizeof b);
+  else if (cfg.mistMode == M_AUTO && coolPaused()) snprintf(b, sizeof b, " can't cool: wait %ldm", coolPausedMin());
   else if (cfg.mistMode == M_AUTO && coolActive) snprintf(b, sizeof b, " cooling, next %lds", coolWaitS());
   else if (cfg.mistMode == M_AUTO && mistResting())
   {
@@ -1226,7 +1264,7 @@ void drawCare() {
 
   oled.drawStr(0, 51, ledLit ? "Light: ON" : "Light: off");
   oled.drawStr(128 - oled.getStrWidth(MODE_LABELS[cfg.ledMode]), 51, MODE_LABELS[cfg.ledMode]);
-  if (anyManual()) drawWarning();   // not on Auto: the recipe can't keep its targets
+  if (anyManual() || coolPaused()) drawWarning();   // not on Auto, or mist can't cool this room
   drawDots(7);
 }
 
@@ -1386,6 +1424,7 @@ void publishAllDiscovery() {
   pubDiscovery("binary_sensor", "mist", "Mist Running", "mist",        "",    "running", true);
   pubDiscovery("binary_sensor", "led",  "Grow Light",   "led",         "",    "light", true);
   pubDiscovery("binary_sensor", "manual", "Automation Off", "manual_any", "",  "problem", true);
+  pubDiscovery("binary_sensor", "cool_paused", "Mist Can't Cool", "cool_paused", "", "problem", true);
   pubDiscovery("sensor", "recipe",   "Plant Recipe",  "recipe_name",   "",    "");
   pubDiscovery("sensor", "stage",    "Plant Stage",   "stage",         "",    "");
   pubDiscovery("sensor", "day",      "Plant Day",     "day",           "d",   "");
@@ -1471,7 +1510,9 @@ bool authOK() {
 
 void setupWeb() {
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html; charset=utf-8", APP_HTML); });
+  mcpLoadToken();
   server.on("/mcp", HTTP_ANY, handleMcp);
+  server.on("/mcp-token", HTTP_ANY, handleMcpTokenPage);
   server.on("/icon.png", HTTP_GET, []() {
     server.sendHeader("Cache-Control", "max-age=604800");
     server.send_P(200, "image/png", (const char *)ICON_PNG, sizeof ICON_PNG);

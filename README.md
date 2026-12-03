@@ -169,6 +169,7 @@ To move it to another network, **hold the BOOT button for 5 s** or use Settings 
 * **Plant:** pick a recipe, see the growth stage and day count, the targets compared with live readings, the in-range score and the water forecast. Buttons: **Planted today** (start from day 1), **I see sprouts** / **Next stage**, and an editor for the custom recipe.
 * **Rules:** written as sentences. Tap any green number to change it; changes save straight away. The limits in the light-green boxes come from your recipe.
   * *Cool down:* "Above **25 °C**, mist **5** s, wait **60** s and check again." It keeps pulsing until it's 0.5 °C under the recipe's maximum.
+  * *Smart cooling:* mist only cools by evaporating, so in humid air or a warm room it barely helps. If 10 minutes of pulses don't lower the temperature by 0.5 °C, cooling pauses for 1 hour and the app says **"Can't cool this room"** (a fan or a cooler spot will help). Change the timing with `COOL_TRY_MS`, `COOL_PAUSE_MS` and `COOL_MIN_DROP` in `src/main.cpp`.
   * *Raise humidity:* "Below **50 %**, spray **20** s, then rest **30** s and check again." The rest lets the mist spread so the sensor reads the room, not the mist cloud.
   * *Safety:* always stops at the recipe's humidity maximum, at most **15** min a day, and **pause at night** (8 PM–6 AM by default) because leaves that stay wet overnight get fungus.
   * *Grow light:* "Turn on when sunlight is below **30 %**, from **6 AM** for **14 h**." The hours come from the recipe. Pick a colour (Grow = red + blue) and a brightness.
@@ -328,7 +329,7 @@ python tools/make_icon.py          # tools/icon.png + src/icon_png.h
 1. Run an MQTT broker (e.g. the Mosquitto add-on) and set its IP in the app: **Settings → MQTT broker**.
 2. With the MQTT integration enabled, Home Assistant discovers **SoundMind Plant Station** by itself:
    * **Sensors:** Temperature, Air Humidity, Sunlight, Soil Moisture, Rain Level, Wi-Fi Signal, Plant Status, Plant Recipe, Plant Stage, Plant Day, Plant In Range, Water In
-   * **Binary sensors:** Rain, Mist Running, Grow Light, Automation Off (on when mist or light isn't automatic)
+   * **Binary sensors:** Rain, Mist Running, Grow Light, Automation Off (on when mist or light isn't automatic), Mist Can't Cool (on while smart cooling has paused)
    * **Selects:** Mist Mode, Grow Light Mode (`auto` / `on` / `off`), Plant Recipe Select
 
 | Topic | Content |
@@ -344,12 +345,18 @@ python tools/make_icon.py          # tools/icon.png + src/icon_png.h
 The plant station is also an **MCP server** ([Model Context Protocol](https://modelcontextprotocol.io)). Claude, or any other MCP client on your home network, can read the stats, write new recipes and adjust the automation. For example: *"Make a recipe for cherry tomatoes and start it"* or *"Why did the mist run so much today?"*
 
 * **Address:** `http://plantstation.local/mcp`, or `http://<IP>/mcp`. The app shows it under **Settings → AI assistant (MCP)**.
-* **Token:** your admin (update) password, sent as `Authorization: Bearer <password>`.
+* **Token:** the plant station makes its own random MCP token. In the app, open **Settings → AI assistant (MCP) → Get token** and log in as `admin` with your update password. The page shows the token, ready-to-copy setup commands, and a **New token** button (the old token stops working). The token is sent as `Authorization: Bearer <token>`; your admin password also works.
 * It works on your home network only. The board doesn't need a cloud account.
 
 ### Connect Claude Code
+**Easiest:** this repository includes a `.mcp.json`, so Claude Code picks up the plant station when you open a session in this folder (in the terminal, or in the Claude desktop app's Code tab). It reads the password from an environment variable, so no secret is stored in the repository:
+1. Set the variable once (PowerShell). The token page has this command with your token already filled in: `setx PLANT_TOKEN "<token>"`. If `plantstation.local` doesn't resolve, also run `setx PLANT_MCP_URL "http://<IP>/mcp"`.
+2. Restart the Claude app or your terminal so it sees the variable.
+3. Open a Claude Code session in this folder and approve the **plantstation** MCP server when asked.
+
+**Or add it by hand** with the CLI:
 ```bash
-claude mcp add --transport http plantstation http://plantstation.local/mcp --header "Authorization: Bearer YOUR_PASSWORD"
+claude mcp add --transport http plantstation http://plantstation.local/mcp --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
 ### Connect Claude Desktop
@@ -361,7 +368,7 @@ Claude Desktop starts local MCP servers as programs, so use the `mcp-remote` bri
       "command": "npx",
       "args": ["-y", "mcp-remote", "http://plantstation.local/mcp", "--allow-http",
                "--header", "Authorization:Bearer ${PLANT_TOKEN}"],
-      "env": { "PLANT_TOKEN": "YOUR_PASSWORD" }
+      "env": { "PLANT_TOKEN": "YOUR_TOKEN" }
     }
   }
 }
@@ -403,14 +410,14 @@ Your own recipes show up in the app with a **Yours** label, and you can delete t
 Recipes sent by an AI are checked before they're saved (soil and humidity 0–100 %, temperature 0–50 °C, light 0–24 h, low ≤ high), and a wrong value is rejected with a reason rather than changed silently. You can still set anything in the app; the daily limit and the night pause are settings there.
 
 ### Test it without an AI
-The full check (41 tests: auth, protocol, every tool, the limits, saving a recipe through a restart). It briefly switches to the Desert recipe, which never mists, and then restores your recipe and modes:
+The full check (47 tests: token page, auth, protocol, every tool, the limits, saving a recipe through a restart). It needs `secrets.ini` with your admin password. It briefly switches to the Desert recipe, which never mists, and then restores your recipe and modes:
 ```bash
 python tools/mcp_test.py http://plantstation.local secrets.ini
 python tools/mcp_test.py http://plantstation.local secrets.ini persist-check   # after a restart
 ```
 Or a single call:
 ```bash
-curl -s http://plantstation.local/mcp -H "Authorization: Bearer YOUR_PASSWORD" -H "Content-Type: application/json" \
+curl -s http://plantstation.local/mcp -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_stats","arguments":{"hours":6}}}'
 ```
 
@@ -425,7 +432,8 @@ curl -s http://plantstation.local/mcp -H "Authorization: Bearer YOUR_PASSWORD" -
 | `GET /api/recipes` | All recipes and their stages (JSON); `kind` is `builtin`, `custom` or `user` |
 | `POST /api/recipe` | Add or replace one of your own recipes (JSON body, same shape as `/api/recipes`) |
 | `GET /api/recipe_delete?id=…` | Delete one of your own recipes |
-| `POST /mcp` | MCP server (JSON-RPC), see [AI assistant (MCP)](#ai-assistant-mcp). Needs the admin password |
+| `POST /mcp` | MCP server (JSON-RPC), see [AI assistant (MCP)](#ai-assistant-mcp). Needs the MCP token (or the admin password) |
+| `GET /mcp-token` | Page with the MCP token and setup commands; `POST` makes a new token. Needs the admin login |
 | `GET /api/control?key=value` | Change a setting, returns all settings. Keys: `mist`, `mist_burst`, `mist_stop`, `mist_on_s`, `mist_gap_s`, `cool_on_s`, `cool_gap_s`, `mist_day_m`, `night`, `night_from`, `night_to`, `relay_inv`, `led`, `led_light`, `led_effect`, `led_color`, `led_bright`, `led_start`, `mqtt_host`, `cal` (`soil_dry`, `soil_wet`, `soil_reset`, `rain_dry`, `rain_wet`, `rain_reset`). Recipes: `recipe=<id>`, `planted=1`, `stage_next=1`, `stage_prev=1`, `c_soil_lo`, `c_soil_hi`, `c_hum_lo`, `c_hum_hi`, `c_temp_lo`, `c_temp_hi`, `c_light` |
 | `GET /api/restart`, `GET /api/wifi_reset` | Need the admin login |
 | `GET/POST /update` | Firmware upload page, needs the admin login |

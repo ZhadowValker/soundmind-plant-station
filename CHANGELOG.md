@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.4.1 - smart cooling
+- **Smart cooling:** every 10 minutes of cooling pulses is checked. If the temperature didn't drop
+  by at least 0.5 °C, mist can't cool this room (air already humid, or the room is warmer than the
+  target), so cooling pauses for 1 hour instead of wetting the air for nothing. You're told in the
+  app ("Can't cool this room"), on the OLED Mist & Light slide, over MCP and with a new Home
+  Assistant **Mist Can't Cool** problem sensor. Dry-air bursts still work during the pause.
+- **The daily mist count is saved**, so restarting the station no longer resets the daily limit.
+- **MCP token made by the board:** Settings → AI assistant (MCP) → **Get token** opens a page (admin
+  login) with the token, ready-to-copy setup commands and a **New token** button. Assistants no
+  longer need your admin password (it still works).
+- `.mcp.json` in the repository: Claude Code picks up the plant station when opened in this
+  folder, reading the token from the `PLANT_TOKEN` environment variable.
+- `tools/mcp_test.py` now also tests the token (47 checks, plus a `new-token` phase).
+
 ## v2.4.0 - MCP server and your own recipes
 - **MCP server on the board** at `POST /mcp` (Streamable HTTP, JSON responses). AI assistants
   such as Claude can read status, stats and history, save / delete / start recipes, change

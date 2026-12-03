@@ -180,6 +180,7 @@ String statusLine() {
        lroundf(tgt.humLo) + "-" + lroundf(tgt.humHi) + "%, " + lroundf(tgt.tLo) + "-" + lroundf(tgt.tHi) +
        " C, grow light " + tgt.lightH + " h.";
   if (anyManual()) s += String(" Warning: ") + manualStr() + " not on automatic, so the recipe can't use it.";
+  if (coolPaused()) s += String(" Cooling is paused for ") + coolPausedMin() + " min: 10 min of mist didn't lower the temperature.";
   return s;
 }
 
@@ -316,9 +317,63 @@ String mcpHandle(JsonVariantConst m) {
   return "{\"jsonrpc\":\"2.0\",\"id\":" + rpcId(id) + ",\"result\":" + res + "}";
 }
 
+// ---------- MCP token: made on the board, shown on /mcp-token after the admin login ----------
+char mcpToken[33] = "";
+
+void mcpNewToken() {
+  const char *A = "abcdefghjkmnpqrstuvwxyz23456789";   // no look-alikes (i, l, o, 0, 1)
+  size_t n = strlen(A);
+  for (int i = 0; i < 24; i++) mcpToken[i] = A[esp_random() % n];
+  mcpToken[24] = 0;
+  prefs.putString("mcpTok", mcpToken);
+  Serial.println("MCP: new token created");
+}
+
+void mcpLoadToken() {
+  strlcpy(mcpToken, prefs.getString("mcpTok", "").c_str(), sizeof mcpToken);
+  if (strlen(mcpToken) < 16) mcpNewToken();   // first start: make one
+}
+
 bool mcpAuthOK() {
   if (server.authenticate("admin", OTA_PASS)) return true;   // Basic admin:<password>
-  return server.header("Authorization") == String("Bearer ") + OTA_PASS;
+  String h = server.header("Authorization");
+  return h == String("Bearer ") + mcpToken || h == String("Bearer ") + OTA_PASS;
+}
+
+// Token page (admin login): shows the token, ready-made commands and a "New token" button
+void handleMcpTokenPage() {
+  if (!authOK()) return;
+  if (server.method() == HTTP_POST) {
+    mcpNewToken();
+    server.sendHeader("Location", "/mcp-token");
+    server.send(303);
+    return;
+  }
+  String ip = WiFi.localIP().toString();
+  String p = FPSTR(PAGE_HEAD);
+  p += F("<style>.t{font:600 18px ui-monospace,Consolas,monospace;letter-spacing:.04em;background:#2f9e6b1f;color:#2f9e6b;"
+         "border-radius:12px;padding:12px;margin:14px 0 6px;word-break:break-all}"
+         "pre{font:12px/1.5 ui-monospace,Consolas,monospace;text-align:left;white-space:pre-wrap;word-break:break-all;"
+         "background:#8881;border-radius:10px;padding:10px;margin:6px 0 4px}.s{font-size:13px;text-align:left;margin:16px 0 0}"
+         "button.g{background:#8882;color:inherit}</style>");
+  p += F("<h1>MCP token</h1><p>Your AI assistant sends this token to use the plant station. Keep it private.</p>");
+  p += "<div class=t id=tok>" + String(mcpToken) + "</div>";
+  p += F("<button onclick=\"cp('tok')\">Copy token</button>");
+  p += F("<p class=s><b>For the project's .mcp.json</b> (PowerShell, then restart the Claude app):</p>");
+  p += "<pre id=c1>setx PLANT_TOKEN \"" + String(mcpToken) + "\"</pre><button class=g onclick=\"cp('c1')\">Copy</button>";
+  p += F("<p class=s><b>Claude Code command line:</b></p>");
+  p += "<pre id=c2>claude mcp add --transport http plantstation http://" + ip + "/mcp --header \"Authorization: Bearer " +
+       String(mcpToken) + "\"</pre><button class=g onclick=\"cp('c2')\">Copy</button>";
+  p += F("<form method=POST action=/mcp-token onsubmit=\"return confirm('Make a new token? Assistants using the old one stop working.')\">"
+         "<button class=g style=\"margin-top:22px\">New token</button></form>"
+         "<p><a href=/#settings style=\"color:#2f9e6b\">Back to the app</a></p></div>"
+         "<script>function cp(id){const t=document.getElementById(id).textContent;"
+         "const d=()=>{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();"
+         "document.execCommand('copy');a.remove()};"
+         "(navigator.clipboard&&isSecureContext?navigator.clipboard.writeText(t):Promise.reject()).catch(d)"
+         ".finally(()=>{const b=event.target;b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)})}</script>"
+         "</body></html>");
+  server.send(200, "text/html; charset=utf-8", p);
 }
 
 void handleMcp() {
@@ -337,7 +392,7 @@ void handleMcp() {
   if (!mcpAuthOK()) {
     server.sendHeader("WWW-Authenticate", "Bearer realm=\"plantstation\"");
     server.send(401, "application/json",
-      "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"Send Authorization: Bearer <admin password>\"}}");
+      "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"Send Authorization: Bearer <MCP token>. Get the token in the app: Settings, AI assistant (MCP), Get token.\"}}");
     return;
   }
   JsonDocument req;

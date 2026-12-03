@@ -43,6 +43,25 @@ def get(path):
     with urllib.request.urlopen(BASE + path, timeout=15) as r:
         return json.loads(r.read().decode())
 
+if PHASE == "new-token":
+    import re
+    def page(method):
+        req = urllib.request.Request(BASE + "/mcp-token", data=b"" if method == "POST" else None, method=method,
+                                     headers={"Authorization": "Basic " + base64.b64encode(("admin:" + PW).encode()).decode()})
+        with urllib.request.urlopen(req, timeout=15) as r: return re.search(r'id=tok>([a-z0-9]+)<', r.read().decode()).group(1)
+    old = page("GET"); new = page("POST")
+    def ping(tok):
+        req = urllib.request.Request(BASE + "/mcp", data=b'{"jsonrpc":"2.0","id":1,"method":"ping"}',
+                                     headers={"Content-Type": "application/json", "Authorization": "Bearer " + tok}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r: return r.status
+        except urllib.error.HTTPError as e: return e.code
+    check("New token makes a different token", old != new)
+    check("old token rejected", ping(old) == 401)
+    check("new token accepted", ping(new) == 200)
+    print(f"\n{sum(results)}/{len(results)} passed")
+    sys.exit(0 if all(results) else 1)
+
 if PHASE == "persist-check":
     ids = [x["id"] for x in get("/api/recipes")]
     check("recipe survives a restart", "persist-test" in ids)
@@ -52,6 +71,29 @@ if PHASE == "persist-check":
     sys.exit(0 if all(results) else 1)
 
 # --- auth ---
+def token_page(method="GET"):
+    req = urllib.request.Request(BASE + "/mcp-token", data=b"" if method == "POST" else None, method=method,
+                                 headers={"Authorization": "Basic " + base64.b64encode(("admin:" + PW).encode()).decode()})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        html = r.read().decode()
+    import re
+    m = re.search(r'id=tok>([a-z0-9]+)<', html)
+    return m.group(1) if m else None
+
+try:
+    urllib.request.urlopen(BASE + "/mcp-token", timeout=10)
+    check("token page needs admin login", False)
+except urllib.error.HTTPError as e:
+    check("token page needs admin login", e.code == 401, str(e.code))
+TOKEN = token_page()
+check("token page shows a 24-char token", TOKEN is not None and len(TOKEN) == 24)
+def rpc_tok(tok):
+    req = urllib.request.Request(BASE + "/mcp", data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode(),
+                                 headers={"Content-Type": "application/json", "Authorization": "Bearer " + tok}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r: return r.status
+    except urllib.error.HTTPError as e: return e.code
+check("generated token works", rpc_tok(TOKEN) == 200)
 code, _ = rpc("ping", auth=None);     check("no token -> 401", code == 401, str(code))
 code, _ = rpc("ping", auth="wrong");  check("wrong token -> 401", code == 401, str(code))
 code, r = rpc("ping", auth="basic");  check("basic auth works", code == 200 and r.get("result") == {}, str(code))

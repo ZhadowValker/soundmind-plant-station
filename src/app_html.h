@@ -296,9 +296,8 @@ nav .in{display:flex;max-width:560px;margin:0 auto;justify-content:space-around}
 <div class=card>
  <div class=srow><div class="ico t-vio" data-i="chip:18"></div><div class=k>MCP server<small>Lets Claude or another AI assistant read stats, add recipes and change rules. Home Wi-Fi only.</small></div></div>
  <div class=srow><div class=k>Address</div><div class=v id=mcpUrl>--</div></div>
- <div class=srow><div class=k>Token<small>Your admin (update) password, sent as a Bearer token</small></div></div>
- <div class=code id=mcpCmd></div>
- <div class=btns><button class="btn ghost" id=mcpCopy><span data-i="link:16"></span>Copy command</button><a class="btn ghost" href="https://github.com/ZhadowValker/soundmind-plant-station#ai-assistant-mcp" target=_blank rel=noopener>Setup guide</a></div>
+ <div class=srow><div class=k>Token<small>Made by the plant station. Open the token page (admin login) to copy it, with ready-made setup commands.</small></div></div>
+ <div class=btns><a class="btn solid" href=/mcp-token><span data-i="shield:16"></span>Get token</a><a class="btn ghost" href="https://github.com/ZhadowValker/soundmind-plant-station#ai-assistant-mcp" target=_blank rel=noopener>Setup guide</a></div>
 </div>
 
 <div class=sec id=installSec>Install the app</div>
@@ -384,6 +383,7 @@ function saveBroker(){const v=$('#mqttIn').value.trim();if(v.length<7){toast('En
 const TONE={Comfy:'ok',Hot:'warn',Cold:'warn','Dry air':'warn',Humid:'info',Bright:'sun',Dim:'mute',Dark:'mute',Dry:'mute',Drizzle:'info',Raining:'info',Thirsty:'bad',Happy:'ok',Soaked:'info'};
 function tile(i,label,val,unit,st){const t=TONE[st]||'mute';return '<div class=tile><div class=tt><div class="ico t-'+t+'">'+ic(i,18)+'</div><span class="pill t-'+t+'">'+st+'</span></div><div class=lbl>'+label+'</div><div class=val>'+val+'<small>'+unit+'</small></div></div>'}
 function mistNote(){const b=D.mist_block;
+ if(D.cool_paused&&D.health=='Too hot')return "Mist can't cool this room, so it's paused for "+D.cool_paused_min+' min. A fan or a cooler spot will help.';
  return D.mist?'The mist is running now.':b=='night'?'Mist is paused for the night.':b=='limit'?"Today's mist limit is used up.":b=='recipe'?'This recipe never mists.':b=='off'?'Turn on the mist rule to help.':D.cooling?'Cooling mist runs in short pulses.':'The mist will help.'}
 function detail(){const p=D.recipe_name+(D.stage_count>1?' · '+D.stage:'');switch(D.health){
  case 'Needs water':return 'Soil moisture is '+D.soil_moisture+'%, under '+D.t_soil[0]+'% for '+p+'. Time for a drink.';
@@ -422,6 +422,7 @@ function render(){
   else if(b=='recipe')ms='Off for the '+esc(D.recipe_name)+' recipe';
   else if(b=='night')ms='Paused for the night';
   else if(b=='limit')ms="Today's limit of "+S.mist_day_m+' min is used';
+  else if(D.cool_paused)ms="Can't cool this room · cooling paused "+D.cool_paused_min+' min (try a fan or a cooler spot)';
   else if(D.cooling)ms='Cooling · next pulse in '+D.cool_wait_s+' s';
   else if(D.mist_rest_s>0)ms='Resting · checks again in '+(D.mist_rest_s<60?D.mist_rest_s+' s':Math.ceil(D.mist_rest_s/60)+' min');
   else ms='Cools above '+D.t_temp[1]+'°C · sprays below '+D.t_hum[0]+'% humidity';
@@ -441,7 +442,7 @@ function render(){
  $('#wifiV').innerHTML='<span class=bars>'+[5,8,11,14].map((h,i)=>'<i class="'+(i<n?'f':'')+'" style="height:'+h+'px"></i>').join('')+'</span>'+sig(D.rssi)+' · '+D.rssi+' dBm';
  $('#ipV').textContent=D.ip;
  const mu='http://'+(D.ip||'plantstation.local')+'/mcp';
- if($('#mcpUrl').textContent!=mu){$('#mcpUrl').textContent=mu;$('#mcpCmd').textContent='claude mcp add --transport http plantstation '+mu+' --header "Authorization: Bearer YOUR_PASSWORD"'}
+ if($('#mcpUrl').textContent!=mu)$('#mcpUrl').textContent=mu;
  const mc=$('#mqttChip');mc.className='pill t-'+(D.mqtt?'ok':'bad');mc.textContent=D.mqtt?'Connected':'Offline';
  $('#fwV').textContent='v'+D.version;$('#upV').textContent=upt(D.uptime_s);$('#idV').textContent=D.id;
  /* rules live values */
@@ -503,8 +504,6 @@ function renderPlant(){if(!D||!R)return;const r=R.find(x=>x.id==D.recipe)||R[0],
  if(cu){const s=cu.stages[0],m={c_soil_lo:s.soil[0],c_soil_hi:s.soil[1],c_hum_lo:s.hum[0],c_hum_hi:s.hum[1],c_temp_lo:s.temp[0],c_temp_hi:s.temp[1],c_light:s.light};
   c.querySelectorAll('[data-c]').forEach(el=>{if(el!==document.activeElement)el.value=m[el.dataset.c]})}
 }
-$('#mcpCopy').addEventListener('click',()=>{const t=$('#mcpCmd').textContent;
- (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('Copied · put your password in'),()=>toast('Select the text and copy it',1))});
 $('#pList').addEventListener('click',async e=>{const del=e.target.closest('[data-del]');
  if(del){e.stopPropagation();const id=del.dataset.del;if(!confirm('Delete the recipe "'+id+'"?'))return;
   try{const r=await fetch('/api/recipe_delete?id='+encodeURIComponent(id));const j=await r.json();if(!r.ok)throw j.error;R=j;renderPlant();toast('Recipe deleted')}catch(x){toast(typeof x=='string'?x:"Couldn't delete",1)}return}
