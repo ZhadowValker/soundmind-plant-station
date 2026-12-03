@@ -362,7 +362,26 @@ claude mcp add --transport http plantstation http://plantstation.local/mcp/<toke
 ```
 **Or, with the Claude desktop app's Code tab:** this repository includes a `.mcp.json`. Run `setx PLANT_MCP_URL "<your MCP link>"` once (the link page has this command ready), restart the Claude app, open a Code session in this folder and approve **plantstation**.
 
-### Claude on the web, phone and Claude Desktop chats
+### Claude Desktop (chat)
+Claude Desktop starts local MCP servers as programs, so it uses a small bridge, `tools/mcp_bridge.py` (Python 3.8+, no extra packages), that passes messages to your MCP link.
+
+1. In Claude Desktop: **Settings → Developer → Edit Config**. It opens `claude_desktop_config.json`.
+2. Add this, with your own paths and your MCP link (from **Get MCP link**):
+   ```json
+   {
+     "mcpServers": {
+       "plantstation": {
+         "command": "C:\\Python39\\python.exe",
+         "args": ["C:\\path\\to\\plant-station\\tools\\mcp_bridge.py",
+                  "http://plantstation.local/mcp/<token>"]
+       }
+     }
+   }
+   ```
+   On macOS / Linux use `"command": "python3"` and normal `/` paths. If the file already has `mcpServers`, add `"plantstation": {...}` inside it.
+3. Fully quit and reopen Claude Desktop. **plantstation** appears in the chat's tools menu.
+
+### Claude on the web and phone
 Those connect to custom connectors from Anthropic's servers over the internet, so they need a **public HTTPS** link. Your plant station is only on your home network. A public link needs a relay or tunnel, which isn't built in yet.
 
 ### Other MCP clients
